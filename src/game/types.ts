@@ -3,6 +3,9 @@ export type Lane = "ground" | "air";
 export type ArenaId = "classic" | "aztec" | "african";
 export type GameMode = "campaign" | "quick" | "hero_raid" | "pvp_castle" | "pvp_hero";
 export type FairnessMode = "balanced" | "unlocked";
+export type CameraMode = "free" | "frontline" | "hero";
+export type EmoteId = "laugh" | "drum" | "sweat" | "crown";
+export type BowTierId = "single" | "double" | "triple" | "fire" | "frost" | "missile";
 
 export type UnitId =
   | "swordsman"
@@ -112,9 +115,18 @@ export interface UnitProgress {
 
 export interface CastleProgress {
   hpLevel: number; // 1..15
-  bowDamageLevel: number; // 1..15
+  bowDamageLevel: number; // 1..20 (drives Evolving Bow Power Tiers)
   bowRangeLevel: number; // 1..15
   bowRateLevel: number; // 1..15
+  maxEnergyLevel: number; // 1..15
+  energyRegenLevel: number; // 1..15
+}
+
+export interface MiscUpgradesProgress {
+  unitCooldownLevel: number; // 1..10
+  goldBonusLevel: number; // 1..10
+  baseMaxManaLevel: number; // 1..10
+  baseManaRegenLevel: number; // 1..10
 }
 
 export interface PlayerProgress {
@@ -124,6 +136,7 @@ export interface PlayerProgress {
   stones: number; // Enhancement Stones
   highestStage: number; // 1..10
   castle: CastleProgress;
+  misc: MiscUpgradesProgress;
   units: Record<UnitId, UnitProgress>;
   equippedUnits: UnitId[]; // up to 6
   heroes: Record<HeroId, HeroProgress>;
@@ -131,6 +144,7 @@ export interface PlayerProgress {
   equippedSkills: SkillId[]; // up to 3
   preferredArena: ArenaId;
   muted: boolean;
+  autoBowEnabled: boolean;
 }
 
 export interface ComputedUnitStats {
@@ -159,6 +173,10 @@ export interface PlayerLoadout {
   bowDamageLv: number;
   bowRangeLv: number;
   bowRateLv: number;
+  maxEnergyLv: number;
+  energyRegenLv: number;
+  misc: MiscUpgradesProgress;
+  autoBowInitial?: boolean;
   deck: { id: UnitId; level: number; tech: 1 | 2 | 3 }[];
   hero: {
     id: HeroId;
@@ -210,6 +228,11 @@ export interface BattleEntity {
   auraTimer: number;
   healTimer: number;
   hasteBuffTimer: number;
+  burnTimer: number;
+  burnDps: number;
+  burnTickAcc: number;
+  slowTimer: number;
+  stunTimer: number;
   heroSkillCd: number;
   spriteKey: string;
   renderHeight: number;
@@ -222,7 +245,7 @@ export interface BattleEntity {
 export interface BattleProjectile {
   uid: number;
   side: Side;
-  kind: "bow_arrow" | "arrow" | "bullet" | "lightning" | "orb" | "meteor";
+  kind: "bow_arrow" | "arrow" | "bullet" | "lightning" | "orb" | "meteor" | "fire_arrow" | "frost_arrow" | "solar_missile";
   x: number;
   y: number;
   vx: number;
@@ -235,6 +258,11 @@ export interface BattleProjectile {
   color: string;
   life: number;
   hitIds: number[];
+  fromCastleBow?: boolean;
+  burnDps?: number;
+  slowDuration?: number;
+  knockbackForce?: number;
+  stunDuration?: number;
 }
 
 export interface BattleParticle {
@@ -246,7 +274,7 @@ export interface BattleParticle {
   color: string;
   life: number;
   maxLife: number;
-  kind: "spark" | "ring" | "lightning_beam" | "smoke" | "heal";
+  kind: "spark" | "ring" | "lightning_beam" | "smoke" | "heal" | "ember" | "frost";
   tx?: number;
   ty?: number;
 }
@@ -262,6 +290,11 @@ export interface FloatingText {
   scale: number;
 }
 
+export interface ActiveEmote {
+  emote: EmoteId;
+  timer: number;
+}
+
 export interface SideBattleState {
   side: Side;
   name: string;
@@ -271,23 +304,36 @@ export interface SideBattleState {
   castleShieldTimer: number;
   bowDamage: number;
   bowRangeSpeed: number;
-  bowRateRegen: number;
+  bowFireDelay: number;
+  bowFireCooldown: number;
+  bowTier: BowTierId;
   bowMultiShot: number;
-  bowEnergy: number; // 0..100
+  bowEnergy: number;
+  bowMaxEnergy: number;
+  bowEnergyRegen: number;
+  energyRegenPauseTimer: number; // Does not regenerate while actively firing
   bowAimAngle: number;
+  autoBowEnabled: boolean;
+  autoBowCooling: boolean; // Hysteresis: pauses <15% until >=45%
+  manualOverrideTimer: number; // Manual aim overrides Auto-Bow for 1.5s
   mana: number;
   manaLevel: number; // 1..6
   maxMana: number;
   manaRegen: number;
+  unitCooldownMult: number;
+  goldBonusMult: number;
   unitCooldowns: Record<string, number>;
   skillCooldowns: Record<string, number>;
   heroRespawnCd: number;
   heroAlive: boolean;
   heroManualMode: boolean;
   hasteGlobalTimer: number;
+  activeEmote: ActiveEmote | null;
   unitsSpawned: number;
   unitsKilled: number;
+  arrowsLanded: number;
   damageDealt: number;
+  killGoldEarned: number;
   loadout: PlayerLoadout;
 }
 
@@ -297,8 +343,17 @@ export interface MatchSummaryStats {
   rightSpawned: number;
   leftKilled: number;
   rightKilled: number;
+  leftArrowsLanded: number;
+  rightArrowsLanded: number;
   leftDamage: number;
   rightDamage: number;
+  leftCastleHp: number;
+  leftCastleMaxHp: number;
+  rightCastleHp: number;
+  rightCastleMaxHp: number;
+  leftKillGold: number;
+  rightKillGold: number;
+  suddenDeathTriggered: boolean;
 }
 
 // Compact snapshot sent over WebRTC at ~25Hz from Host to Guest
@@ -321,6 +376,7 @@ export interface CompactEntitySnap {
   rh: number;
   ac: string;
   hb: number; // hasteBuffTimer > 0 ? 1 : 0
+  st: number; // status bitmask: 1=burn, 2=slow, 4=stun
 }
 
 export interface CompactProjectileSnap {
@@ -340,7 +396,11 @@ export interface CompactSideSnap {
   ct: 1 | 2 | 3;
   cs: number;
   be: number;
+  bme: number;
   ba: number;
+  bt: BowTierId;
+  ab: boolean;
+  abc: boolean;
   mn: number;
   ml: number;
   mm: number;
@@ -351,17 +411,28 @@ export interface CompactSideSnap {
   ha: boolean;
   hm: boolean;
   hg: number;
+  em: EmoteId | null;
+  emt: number;
 }
 
 export interface CompactBattleSnapshot {
   tick: number;
   time: number;
+  suddenDeath: boolean;
   winner: Side | null;
   left: CompactSideSnap;
   right: CompactSideSnap;
   entities: CompactEntitySnap[];
   projectiles: CompactProjectileSnap[];
-  events: { t: "hit" | "aoe" | "bolt" | "heal" | "bow" | "skill" | "death"; x: number; y: number; tx?: number; ty?: number; c?: string; v?: string }[];
+  events: {
+    t: "hit" | "aoe" | "bolt" | "heal" | "bow" | "skill" | "death" | "shake" | "sudden_death" | "emote";
+    x: number;
+    y: number;
+    tx?: number;
+    ty?: number;
+    c?: string;
+    v?: string;
+  }[];
 }
 
 // WebRTC PeerJS Messages
@@ -370,10 +441,12 @@ export type ClientMessage =
   | { type: "READY"; ready: boolean; loadout: PlayerLoadout }
   | { type: "CMD_SPAWN"; unitId: UnitId }
   | { type: "CMD_UPGRADE_MANA" }
-  | { type: "CMD_FIRE_BOW"; angle: number; power: number }
+  | { type: "CMD_FIRE_BOW"; angle: number; power: number; manual?: boolean }
+  | { type: "SET_AUTO_BOW"; enabled: boolean }
   | { type: "CMD_CAST_SKILL"; skillId: SkillId }
   | { type: "CMD_SUMMON_HERO" }
   | { type: "CMD_HERO_INPUT"; moveDir: -1 | 0 | 1; attack: boolean; skill: boolean; autoMode: boolean }
+  | { type: "SEND_EMOTE"; emote: EmoteId }
   | { type: "CMD_REMATCH" }
   | { type: "PING"; t: number };
 
@@ -398,6 +471,7 @@ export type HostMessage =
       guestLoadout: PlayerLoadout;
     }
   | { type: "STATE_SNAPSHOT"; snap: CompactBattleSnapshot }
+  | { type: "EMOTE"; side: Side; emote: EmoteId }
   | { type: "MATCH_OVER"; winner: Side; stats: MatchSummaryStats }
   | { type: "REMATCH_START" }
   | { type: "PONG"; t: number };

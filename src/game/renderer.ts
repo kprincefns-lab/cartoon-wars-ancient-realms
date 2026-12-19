@@ -1,5 +1,5 @@
 import { assets } from "./assets";
-import { ARENAS, GROUND_Y, LEFT_CASTLE_X, RIGHT_CASTLE_X, WORLD_HEIGHT, WORLD_WIDTH } from "./data";
+import { ARENAS, EMOTES, GROUND_Y, LEFT_CASTLE_X, RIGHT_CASTLE_X, WORLD_HEIGHT, WORLD_WIDTH } from "./data";
 import { BattleEngine } from "./engine";
 import { BattleEntity, Side } from "./types";
 
@@ -22,7 +22,11 @@ export function renderBattleCanvas(
   ctx.save();
   const arena = ARENAS[engine.arena];
 
-  // Scale world vertically so WORLD_HEIGHT fits cleanly inside cssHeight
+  // Tactile camera micro-shake on explosions, meteors, and castle hits
+  const shakeX = engine.cameraShake > 0.2 ? (Math.random() - 0.5) * engine.cameraShake * 1.4 : 0;
+  const shakeY = engine.cameraShake > 0.2 ? (Math.random() - 0.5) * engine.cameraShake * 1.1 : 0;
+  ctx.translate(shakeX, shakeY);
+
   const baseScale = (cssHeight / WORLD_HEIGHT) * vp.zoom;
   const visibleWorldW = cssWidth / baseScale;
   const maxCamX = Math.max(0, WORLD_WIDTH - visibleWorldW);
@@ -30,11 +34,10 @@ export function renderBattleCanvas(
 
   // 1. Parallax Painted Background
   ctx.fillStyle = arena.skyTint;
-  ctx.fillRect(0, 0, cssWidth, cssHeight);
+  ctx.fillRect(-16, -16, cssWidth + 32, cssHeight + 32);
 
   const bgImg = assets.get(`bg_${engine.arena}`);
   if (bgImg) {
-    // Tile / stretch smoothly across battlefield with subtle parallax
     const parallaxSpan = Math.max(1, maxCamX);
     const pRatio = camX / parallaxSpan;
     const drawH = cssHeight;
@@ -42,7 +45,6 @@ export function renderBattleCanvas(
     const offsetX = -pRatio * (drawW - cssWidth);
     ctx.drawImage(bgImg, offsetX, 0, drawW, drawH);
   } else {
-    // Fallback crisp gradient sky
     const grad = ctx.createLinearGradient(0, 0, 0, cssHeight);
     grad.addColorStop(0, arena.skyTint);
     grad.addColorStop(0.75, arena.groundTop);
@@ -51,12 +53,18 @@ export function renderBattleCanvas(
     ctx.fillRect(0, 0, cssWidth, cssHeight);
   }
 
+  // Subtle Crimson-Gold Solar Overdrive Sky Glow during Sudden Death
+  if (engine.suddenDeath) {
+    ctx.fillStyle = `rgba(255, 72, 20, ${0.11 + Math.sin(engine.time * 5) * 0.04})`;
+    ctx.fillRect(0, 0, cssWidth, cssHeight);
+  }
+
   // Enter World Coordinate Space (anchor ground cleanly near bottom even when zoomed)
   ctx.scale(baseScale, baseScale);
-  const verticalOffset = (cssHeight / baseScale) - WORLD_HEIGHT;
+  const verticalOffset = cssHeight / baseScale - WORLD_HEIGHT;
   ctx.translate(-camX, verticalOffset * 0.92);
 
-  // 2. Subtle Ground Depth Accent (preserves the painted arena floor strip underneath)
+  // 2. Subtle Ground Depth Accent
   const gGrad = ctx.createLinearGradient(0, GROUND_Y - 6, 0, WORLD_HEIGHT + 90);
   gGrad.addColorStop(0, "rgba(0,0,0,0)");
   gGrad.addColorStop(0.22, "rgba(0,0,0,0.16)");
@@ -64,7 +72,6 @@ export function renderBattleCanvas(
   ctx.fillStyle = gGrad;
   ctx.fillRect(0, GROUND_Y - 6, WORLD_WIDTH, WORLD_HEIGHT - GROUND_Y + 96);
 
-  // Midfield emblem stone
   const midX = WORLD_WIDTH * 0.5;
   ctx.fillStyle = "rgba(255,215,102,0.55)";
   ctx.strokeStyle = "#111111";
@@ -72,7 +79,7 @@ export function renderBattleCanvas(
   ctx.fillRect(midX - 4, GROUND_Y - 12, 8, 18);
   ctx.strokeRect(midX - 4, GROUND_Y - 12, 8, 18);
 
-  // 3. Castles (Left & Right) + Mana Booster Towers
+  // 3. Castles + Mana Towers + Emote Speech Bubbles
   drawCastle(ctx, engine, "left", vp.playerSide === "left");
   drawCastle(ctx, engine, "right", vp.playerSide === "right");
 
@@ -81,17 +88,16 @@ export function renderBattleCanvas(
     drawAimTrajectory(ctx, engine, vp.playerSide, vp.aimAngle, vp.aimPower);
   }
 
-  // 5. Entities sorted by lane & Y for crisp depth overlap
+  // 5. Entities sorted by Y
   const sorted = engine.entities.slice().sort((a, b) => a.y - b.y);
   for (const e of sorted) {
     drawEntity(ctx, e, vp.playerSide);
   }
 
-  // 6. Projectiles
+  // 6. Projectiles (including Evolving Bow Power Tiers: Fire, Frost/Jade, Solar Missile)
   for (const p of engine.projectiles) {
     ctx.save();
     if (p.kind === "meteor") {
-      // Glowing blazing sun-stone meteor
       const radGrad = ctx.createRadialGradient(p.x, p.y, 4, p.x, p.y, 34);
       radGrad.addColorStop(0, "#fff8d6");
       radGrad.addColorStop(0.45, "#ff7b00");
@@ -107,10 +113,50 @@ export function renderBattleCanvas(
       ctx.arc(p.x, p.y, 16, 0, Math.PI * 2);
       ctx.fill();
       ctx.stroke();
-    } else if (p.kind === "bow_arrow" || p.kind === "arrow") {
+    } else if (p.kind === "solar_missile") {
       const ang = Math.atan2(p.vy, p.vx);
       ctx.translate(p.x, p.y);
       ctx.rotate(ang);
+      // Glowing tail flame
+      ctx.fillStyle = "#ff5c28";
+      ctx.beginPath();
+      ctx.moveTo(-12, -5);
+      ctx.lineTo(-24 - Math.random() * 6, 0);
+      ctx.lineTo(-12, 5);
+      ctx.closePath();
+      ctx.fill();
+      // Obsidian missile body
+      ctx.fillStyle = "#1f1a17";
+      ctx.strokeStyle = "#ffd166";
+      ctx.lineWidth = 2.5;
+      ctx.beginPath();
+      ctx.roundRect(-12, -5.5, 22, 11, 4);
+      ctx.fill();
+      ctx.stroke();
+      // Gold nose cone
+      ctx.fillStyle = "#ffd166";
+      ctx.beginPath();
+      ctx.moveTo(16, 0);
+      ctx.lineTo(8, -5.5);
+      ctx.lineTo(8, 5.5);
+      ctx.closePath();
+      ctx.fill();
+    } else if (
+      p.kind === "bow_arrow" ||
+      p.kind === "arrow" ||
+      p.kind === "fire_arrow" ||
+      p.kind === "frost_arrow"
+    ) {
+      const ang = Math.atan2(p.vy, p.vx);
+      ctx.translate(p.x, p.y);
+      ctx.rotate(ang);
+      // Elemental glow aura for Fire & Frost/Jade arrows
+      if (p.kind === "fire_arrow" || p.kind === "frost_arrow") {
+        ctx.fillStyle = p.kind === "fire_arrow" ? "rgba(255,115,21,0.45)" : "rgba(46,230,197,0.45)";
+        ctx.beginPath();
+        ctx.ellipse(2, 0, 17, 6.5, 0, 0, Math.PI * 2);
+        ctx.fill();
+      }
       ctx.strokeStyle = "#111111";
       ctx.lineWidth = 4.5;
       ctx.beginPath();
@@ -118,13 +164,12 @@ export function renderBattleCanvas(
       ctx.lineTo(12, 0);
       ctx.stroke();
       ctx.strokeStyle = p.color;
-      ctx.lineWidth = 2.4;
+      ctx.lineWidth = 2.6;
       ctx.beginPath();
       ctx.moveTo(-13, 0);
       ctx.lineTo(11, 0);
       ctx.stroke();
-      // Arrowhead
-      ctx.fillStyle = "#ffffff";
+      ctx.fillStyle = p.kind === "fire_arrow" ? "#ffd166" : p.kind === "frost_arrow" ? "#e0fff9" : "#ffffff";
       ctx.beginPath();
       ctx.moveTo(15, 0);
       ctx.lineTo(7, -4.5);
@@ -132,7 +177,6 @@ export function renderBattleCanvas(
       ctx.closePath();
       ctx.fill();
     } else {
-      // Bullet / Solar Orb
       ctx.fillStyle = p.color;
       ctx.strokeStyle = "#111111";
       ctx.lineWidth = 2;
@@ -163,6 +207,11 @@ export function renderBattleCanvas(
       ctx.strokeStyle = pt.color;
       ctx.lineWidth = 2.5 * t;
       drawJaggedBolt(ctx, pt.x, pt.y, pt.tx, pt.ty);
+    } else if (pt.kind === "ember" || pt.kind === "frost") {
+      ctx.fillStyle = pt.color;
+      ctx.beginPath();
+      ctx.arc(pt.x, pt.y, pt.size * t + 1, 0, Math.PI * 2);
+      ctx.fill();
     } else {
       ctx.fillStyle = pt.color;
       ctx.fillRect(pt.x - pt.size * 0.5, pt.y - pt.size * 0.5, pt.size, pt.size);
@@ -170,7 +219,7 @@ export function renderBattleCanvas(
     ctx.restore();
   }
 
-  // 8. Floating Combat Numbers
+  // 8. Floating Combat Numbers & Callouts
   for (const ft of engine.floatingTexts) {
     const t = Math.max(0, ft.life / ft.maxLife);
     ctx.save();
@@ -207,7 +256,7 @@ function drawCastle(ctx: CanvasRenderingContext2D, engine: BattleEngine, side: S
   const cx = side === "left" ? LEFT_CASTLE_X : RIGHT_CASTLE_X;
   const flip = side === "right" ? -1 : 1;
 
-  // Mana Booster Crystal Obelisk right behind/beside castle
+  // Mana Booster Crystal Obelisk
   const towerX = side === "left" ? cx - 88 : cx + 88;
   const towerH = 44 + st.manaLevel * 12;
   ctx.save();
@@ -216,7 +265,6 @@ function drawCastle(ctx: CanvasRenderingContext2D, engine: BattleEngine, side: S
   ctx.lineWidth = 3;
   ctx.fillRect(towerX - 13, GROUND_Y - towerH, 26, towerH);
   ctx.strokeRect(towerX - 13, GROUND_Y - towerH, 26, towerH);
-  // Glowing Mana Gem
   const pulse = 0.78 + Math.sin(engine.time * 5) * 0.22;
   ctx.fillStyle = `rgba(77, 210, 255, ${pulse})`;
   ctx.beginPath();
@@ -238,7 +286,6 @@ function drawCastle(ctx: CanvasRenderingContext2D, engine: BattleEngine, side: S
     const drawW = (img.naturalWidth / img.naturalHeight) * drawH;
     ctx.drawImage(img, -drawW * 0.5, -drawH, drawW, drawH);
   } else {
-    // Fallback ink fortress silhouette
     ctx.fillStyle = st.castleTier === 3 ? "#d4a024" : st.castleTier === 2 ? "#6b7280" : "#8b5a2b";
     ctx.strokeStyle = "#111111";
     ctx.lineWidth = 4;
@@ -259,7 +306,7 @@ function drawCastle(ctx: CanvasRenderingContext2D, engine: BattleEngine, side: S
     ctx.restore();
   }
 
-  // Mounted Bow Turret visual at top parapet
+  // Mounted Bow Turret visual + Authentic Yellow/Gold Castle Energy Bar below turret!
   const turretX = side === "left" ? cx + 34 : cx - 34;
   const turretY = GROUND_Y - 146;
   ctx.save();
@@ -277,7 +324,22 @@ function drawCastle(ctx: CanvasRenderingContext2D, engine: BattleEngine, side: S
   ctx.stroke();
   ctx.restore();
 
-  // Castle HP Bar neatly anchored on the foreground terrace below the castle gate (never overlaps top HUD)
+  // Distinct CW2 Yellow/Gold Castle Energy Bar directly under the turret
+  const enW = 54;
+  const enH = 6;
+  const enx = turretX - enW * 0.5;
+  const eny = turretY + 22;
+  const enRatio = Math.max(0, st.bowEnergy / Math.max(1, st.bowMaxEnergy));
+  ctx.save();
+  ctx.fillStyle = "#111111";
+  ctx.fillRect(enx - 2, eny - 2, enW + 4, enH + 4);
+  ctx.fillStyle = "#2b2112";
+  ctx.fillRect(enx, eny, enW, enH);
+  ctx.fillStyle = st.autoBowCooling ? "#f97316" : "#facc15";
+  ctx.fillRect(enx, eny, enW * enRatio, enH);
+  ctx.restore();
+
+  // Castle HP Bar neatly anchored on foreground stone terrace below the castle gate
   const barW = 128;
   const barH = 13;
   const bx = cx - barW * 0.5;
@@ -292,11 +354,43 @@ function drawCastle(ctx: CanvasRenderingContext2D, engine: BattleEngine, side: S
   ctx.fillStyle = side === "left" ? "#3b82f6" : "#ef4444";
   ctx.fillRect(bx, by, barW * ratio, barH);
 
-  ctx.font = '800 11px "Trebuchet MS", sans-serif';
+  ctx.font = '800 10.5px "Trebuchet MS", sans-serif';
   ctx.textAlign = "center";
   ctx.fillStyle = "#ffffff";
-  ctx.fillText(`${Math.ceil(st.castleHp)} / ${st.castleMaxHp}`, cx, by + 11);
+  ctx.fillText(`${Math.ceil(st.castleHp)} / ${st.castleMaxHp}`, cx, by + 10.5);
   ctx.restore();
+
+  // 2P Quick Emote Speech Bubble above Castle!
+  if (st.activeEmote) {
+    const info = EMOTES[st.activeEmote.emote];
+    const popScale = Math.min(1, (3.2 - st.activeEmote.timer) * 6 + 0.35);
+    const bob = Math.sin(engine.time * 7) * 3;
+    const ex = cx + flip * 55;
+    const ey = GROUND_Y - drawH + 14 + bob;
+    ctx.save();
+    ctx.translate(ex, ey);
+    ctx.scale(popScale, popScale);
+    ctx.fillStyle = "#ffffff";
+    ctx.strokeStyle = "#111111";
+    ctx.lineWidth = 3;
+    ctx.beginPath();
+    ctx.roundRect(-26, -24, 52, 42, 12);
+    ctx.fill();
+    ctx.stroke();
+    // Speech bubble pointer
+    ctx.beginPath();
+    ctx.moveTo(-6, 17);
+    ctx.lineTo(-14, 27);
+    ctx.lineTo(4, 17);
+    ctx.closePath();
+    ctx.fill();
+    ctx.stroke();
+    ctx.font = "24px sans-serif";
+    ctx.textAlign = "center";
+    ctx.textBaseline = "middle";
+    ctx.fillText(info.icon, 0, -2);
+    ctx.restore();
+  }
 }
 
 function drawAimTrajectory(
@@ -312,7 +406,7 @@ function drawAimTrajectory(
   const speed = st.bowRangeSpeed * Math.max(0.45, Math.min(1.15, power));
   const vx = Math.cos(angle) * speed;
   const vy = Math.sin(angle) * speed;
-  const g = 540;
+  const g = st.bowTier === "missile" ? 410 : 540;
 
   ctx.save();
   for (let i = 1; i <= 14; i++) {
@@ -338,15 +432,20 @@ function drawEntity(ctx: CanvasRenderingContext2D, e: BattleEntity, playerSide: 
   const isRight = e.side === "right";
   const flip = isRight ? -1 : 1;
 
-  // Snappy 60 FPS procedural animation: walk bob + squash-and-stretch + attack lunge tilt
-  const walkSpeed = e.lane === "air" ? 4.5 : 10.5;
-  const bob = e.lane === "air" ? Math.sin(e.animTime * walkSpeed) * 6 : Math.abs(Math.sin(e.animTime * walkSpeed)) * 4.5;
+  const slowFactor = e.slowTimer > 0 ? 0.65 : 1.0;
+  const walkSpeed = (e.lane === "air" ? 4.5 : 10.5) * slowFactor;
+  const bob =
+    e.stunTimer > 0
+      ? 0
+      : e.lane === "air"
+      ? Math.sin(e.animTime * walkSpeed) * 6
+      : Math.abs(Math.sin(e.animTime * walkSpeed)) * 4.5;
   const attackSwing = e.attackAnim > 0 ? Math.sin(e.attackAnim * Math.PI) : 0;
   const stretchX = 1 + attackSwing * 0.14 - (e.lane === "ground" ? Math.sin(e.animTime * walkSpeed) * 0.04 : 0);
   const stretchY = 1 - attackSwing * 0.08 + (e.lane === "ground" ? Math.sin(e.animTime * walkSpeed) * 0.04 : 0);
-  const tilt = attackSwing * 0.24;
+  const tilt = e.stunTimer > 0 ? -0.18 : attackSwing * 0.24;
 
-  // Shadow on ground
+  // Ground shadow
   ctx.save();
   ctx.fillStyle = "rgba(0,0,0,0.34)";
   const shadowScale = e.lane === "air" ? 0.6 : 1;
@@ -355,7 +454,7 @@ function drawEntity(ctx: CanvasRenderingContext2D, e: BattleEntity, playerSide: 
   ctx.fill();
   ctx.restore();
 
-  // Team ring under feet so 2P mirror matches are 100% readable at a glance
+  // Team ring
   ctx.save();
   const teamColor = e.side === "left" ? "#3b82f6" : "#ef4444";
   ctx.strokeStyle = teamColor;
@@ -365,7 +464,6 @@ function drawEntity(ctx: CanvasRenderingContext2D, e: BattleEntity, playerSide: 
   ctx.ellipse(e.x, e.y + 1, e.kind === "hero" ? 26 : 18, 5.5, 0, 0, Math.PI * 2);
   ctx.stroke();
 
-  // Tech 2 / Tech 3 evolution aura halo
   if (e.tech >= 2 || e.kind === "hero") {
     const auraColor = e.kind === "hero" ? "#ffd166" : e.tech === 3 ? "#22e5a5" : "#f5b935";
     ctx.strokeStyle = auraColor;
@@ -377,7 +475,7 @@ function drawEntity(ctx: CanvasRenderingContext2D, e: BattleEntity, playerSide: 
   }
   ctx.restore();
 
-  // Draw Character Sprite
+  // Sprite
   ctx.save();
   ctx.translate(e.x, e.y - bob);
   ctx.scale(flip * stretchX, stretchY);
@@ -385,6 +483,10 @@ function drawEntity(ctx: CanvasRenderingContext2D, e: BattleEntity, playerSide: 
 
   if (e.hitFlash > 0) {
     ctx.filter = "brightness(2.6) contrast(1.2)";
+  } else if (e.slowTimer > 0) {
+    ctx.filter = "hue-rotate(155deg) saturate(1.4) brightness(1.15)";
+  } else if (e.burnTimer > 0) {
+    ctx.filter = "sepia(0.5) saturate(2.1) brightness(1.1)";
   } else if (e.hasteBuffTimer > 0) {
     ctx.filter = "saturate(1.45) brightness(1.12)";
   }
@@ -393,34 +495,17 @@ function drawEntity(ctx: CanvasRenderingContext2D, e: BattleEntity, playerSide: 
   if (img) {
     const drawW = (img.naturalWidth / img.naturalHeight) * drawH;
     ctx.drawImage(img, -drawW * 0.5, -drawH, drawW, drawH);
-  } else {
-    // Crisp stickman fallback if sprite not loaded yet
-    ctx.fillStyle = "#ffffff";
-    ctx.strokeStyle = "#111111";
-    ctx.lineWidth = 3;
-    ctx.beginPath();
-    ctx.arc(0, -drawH + 12, 10, 0, Math.PI * 2);
-    ctx.fill();
-    ctx.stroke();
-    ctx.beginPath();
-    ctx.moveTo(0, -drawH + 22);
-    ctx.lineTo(0, -16);
-    ctx.moveTo(0, -16);
-    ctx.lineTo(-9, 0);
-    ctx.moveTo(0, -16);
-    ctx.lineTo(9, 0);
-    ctx.stroke();
   }
   ctx.restore();
 
-  // Compact HP Bar + Hero Crown / Tech Stars
+  // Compact HP Bar + Status Badges
   const barW = e.kind === "hero" ? 48 : 32;
   const barH = e.kind === "hero" ? 6 : 4;
   const bx = e.x - barW * 0.5;
   const by = e.y - drawH - bob - 11;
   const hpRatio = Math.max(0, e.hp / Math.max(1, e.maxHp));
 
-  if (hpRatio < 0.999 || e.kind === "hero") {
+  if (hpRatio < 0.999 || e.kind === "hero" || e.burnTimer > 0 || e.slowTimer > 0) {
     ctx.save();
     ctx.fillStyle = "#111111";
     ctx.fillRect(bx - 1.5, by - 1.5, barW + 3, barH + 3);

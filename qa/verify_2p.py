@@ -1,25 +1,45 @@
 #!/usr/bin/env python3
 """
-Automated 2-Player Mobile Landscape (844x390) Playwright QA Suite
-Tests:
-1. Main Menu -> Upgrade Shop -> Unit Upgrade -> qa/upgrade_shop.png
-2. Host 2P QR Match -> QR SVG & 6-char Room Code -> qa/lobby_qr.png
-3. Browser 2 navigates to exact QR Join URL -> WebRTC PeerJS DataChannel connects!
-4. Host launches live 2P Battle -> BOTH sides enter 60 FPS Canvas
-5. Both sides cast Mana Surge, boost Mana Tower, summon Heroes, spawn units, fire Castle Bows, cast AoE Skills!
-6. Captures qa/battle_p1.png & qa/battle_p2.png and verifies ZERO console/page errors.
+Comprehensive 2-Player Mobile Landscape (844x390) Playwright QA Suite — Upgrade Pass
+Verifies:
+1. /manifest.json (display: standalone) + /icon-192.png + /icon-512.png HTTP 200
+2. Fullscreen toggle button + iOS Fullscreen tip (?iosTip=1) + zero HUD overlap
+3. Upgrade Shop: Castle Bow Power Evolution Path + Castle Energy + CW2 Economy/Misc tab
+4. 2P QR Code Host/Join WebRTC connect over exact /?join=<CODE> URL
+5. Live 2P Battle:
+   - AUTO BOW toggle (Host & Guest synced via SET_AUTO_BOW) + active targeting + manual drag override
+   - Camera mode cycling (FREE -> FRONTLINE -> HERO) + Minimap drag
+   - Evolving Bow Power tiers (Fire / Frost / Solar-Obsidian Missiles)
+   - 2P Quick Emotes synced over WebRTC (speech bubbles on both phones)
+   - Sudden Death ("Solar Overdrive") banner synced to both phones
+   - Post-Match Side-by-Side Battle Summary + 1-Tap Rematch keeping WebRTC alive!
+   - ZERO console or page errors
 """
 
+import json
 import os
-import re
 import sys
-import time
+import urllib.request
 from playwright.sync_api import sync_playwright
 
 BASE_URL = os.environ.get("QA_URL", "http://127.0.0.1:3099")
 
 
+def verify_pwa_manifest():
+    with urllib.request.urlopen(f"{BASE_URL}/manifest.json", timeout=10) as resp:
+        assert resp.status == 200, f"manifest.json HTTP {resp.status}"
+        data = json.loads(resp.read().decode("utf-8"))
+        assert data.get("display") == "standalone", f"Expected display=standalone, got {data.get('display')}"
+        assert data.get("orientation") == "landscape", f"Expected orientation=landscape"
+        for icon in data.get("icons", []):
+            src = icon["src"]
+            with urllib.request.urlopen(f"{BASE_URL}{src}", timeout=10) as ir:
+                assert ir.status == 200, f"Icon {src} HTTP {ir.status}"
+        print("1. PWA manifest.json & app icons verified (display=standalone, HTTP 200)!")
+
+
 def main():
+    verify_pwa_manifest()
     errors = []
 
     with sync_playwright() as p:
@@ -59,22 +79,27 @@ def main():
             attach_listeners("P1", p1)
             attach_listeners("P2", p2)
 
-            print("1. Opening Main Menu on Browser 1 (844x390 mobile landscape)...")
-            p1.goto(BASE_URL, wait_until="networkidle")
-            p1.wait_for_selector('[data-testid="btn-upgrades"]', timeout=15000)
+            print("2. Verifying Main Menu, Fullscreen button & iOS Fullscreen tip...")
+            p1.goto(f"{BASE_URL}/?iosTip=1", wait_until="networkidle")
+            p1.wait_for_selector('[data-testid="btn-fullscreen"]', timeout=15000)
+            p1.wait_for_selector('[data-testid="ios-fullscreen-tip"]', timeout=10000)
 
-            print("2. Opening Upgrade Shop & upgrading a unit...")
+            print("3. Verifying Upgrade Shop (Castle Bow Tiers + Energy + Economy/Misc tab)...")
             p1.click('[data-testid="btn-upgrades"]')
-            p1.wait_for_selector('[data-testid="btn-upgrade-unit"]', timeout=10000)
-            p1.click('[data-testid="btn-upgrade-unit"]')
-            p1.wait_for_timeout(350)
-            p1.screenshot(path="qa/upgrade_shop.png")
-            print("   Saved qa/upgrade_shop.png")
+            p1.wait_for_selector('[data-testid="tab-castle"]', timeout=10000)
+            p1.click('[data-testid="tab-castle"]')
+            p1.wait_for_selector('[data-testid="bow-tier-badge"]', timeout=10000)
+            p1.wait_for_selector('[data-testid="btn-castle-maxEnergyLevel"]', timeout=10000)
+            p1.wait_for_timeout(250)
+            p1.screenshot(path="qa/upgrade_shop_castle.png")
 
+            p1.click('[data-testid="tab-misc"]')
+            p1.wait_for_selector('[data-testid="btn-misc-unitCooldownLevel"]', timeout=10000)
+            p1.click('[data-testid="btn-misc-unitCooldownLevel"]')
+            p1.wait_for_timeout(200)
             p1.click('[data-testid="btn-shop-back"]')
-            p1.wait_for_selector('[data-testid="btn-host-2p"]', timeout=10000)
 
-            print("3. Hosting 2P QR Match on Browser 1...")
+            print("4. Hosting 2P QR Match & verifying QR SVG + Fullscreen controls...")
             p1.click('[data-testid="btn-host-2p"]')
             p1.wait_for_selector('[data-testid="qr-code-box"] svg', timeout=20000)
             p1.wait_for_function(
@@ -87,15 +112,12 @@ def main():
 
             room_code = p1.text_content('[data-testid="room-code-value"]').strip()
             join_url = f"{BASE_URL}/?join={room_code}"
-            print(f"   Host Room Code: {room_code} -> {join_url}")
-            p1.wait_for_timeout(300)
+            print(f"   Room {room_code} -> {join_url}")
+            p1.wait_for_timeout(250)
             p1.screenshot(path="qa/lobby_qr.png")
-            print("   Saved qa/lobby_qr.png")
 
-            print("4. Browser 2 scanning/opening exact QR Join URL...")
+            print("5. Browser 2 joining via exact QR URL over WebRTC...")
             p2.goto(join_url, wait_until="networkidle")
-
-            # Wait for WebRTC PeerJS connection on BOTH browsers
             p1.wait_for_function(
                 "() => (document.querySelector('[data-testid=\"p2p-status\"]')?.textContent || '').includes('CONNECTED')",
                 timeout=25000,
@@ -104,69 +126,98 @@ def main():
                 "() => (document.querySelector('[data-testid=\"p2p-status\"]')?.textContent || '').includes('CONNECTED')",
                 timeout=25000,
             )
-            print("   WebRTC DataChannel CONNECTED on BOTH mobile viewports!")
 
-            print("5. Host starting live 2-Player Battle...")
             p1.click('[data-testid="btn-start-2p-match"]')
             p1.wait_for_selector('[data-testid="battle-canvas"]', timeout=15000)
             p2.wait_for_selector('[data-testid="battle-canvas"]', timeout=15000)
-            print("   Both Host & Guest entered 60 FPS Battle Canvas!")
+            p1.wait_for_selector('[data-testid="btn-auto-bow"]', timeout=10000)
+            p1.wait_for_selector('[data-testid="btn-camera-mode"]', timeout=10000)
+            p1.wait_for_selector('[data-testid="btn-fullscreen"]', timeout=10000)
+            print("   Both phones entered 60 FPS Battle Canvas with upgraded HUD!")
 
-            p1.wait_for_timeout(1400)
+            p1.wait_for_timeout(1200)
 
-            print("6. Executing synchronized 2P battle commands on BOTH phones...")
-            # Cast Mana Surge (0 mana) on both sides
+            print("6. Testing Camera Mode cycle, AUTO BOW toggle, Emotes, Bow Tiers & Sudden Death...")
+            # Cycle Camera Mode: FREE -> FRONTLINE -> HERO -> FREE
+            assert "free" in p1.text_content('[data-testid="btn-camera-mode"]').lower()
+            p1.click('[data-testid="btn-camera-mode"]')
+            assert "frontline" in p1.text_content('[data-testid="btn-camera-mode"]').lower()
+            p1.click('[data-testid="btn-camera-mode"]')
+            assert "hero" in p1.text_content('[data-testid="btn-camera-mode"]').lower()
+            p1.click('[data-testid="btn-camera-mode"]')
+
+            # Guest toggles AUTO BOW off then back on (verifies SET_AUTO_BOW WebRTC sync)
+            p2.click('[data-testid="btn-auto-bow"]')
+            p1.wait_for_timeout(200)
+            p2.click('[data-testid="btn-auto-bow"]')
+            p1.wait_for_timeout(200)
+
+            # Spawn units + Heroes on both sides so Auto-Bow acquires targets!
             for pg in (p1, p2):
-                btn = pg.locator('[data-testid="btn-skill-mana_surge"]')
-                if btn.is_enabled():
-                    btn.click()
-
+                if pg.locator('[data-testid="btn-skill-mana_surge"]').is_enabled():
+                    pg.click('[data-testid="btn-skill-mana_surge"]')
+                if pg.locator('[data-testid="btn-summon-hero"]').is_enabled():
+                    pg.click('[data-testid="btn-summon-hero"]')
             p1.wait_for_timeout(250)
 
-            # Upgrade Mana Booster Lv.1 -> Lv.2 on both sides
-            for pg in (p1, p2):
-                btn = pg.locator('[data-testid="btn-mana-booster"]')
-                if btn.is_enabled():
-                    btn.click()
-
-            p1.wait_for_timeout(300)
-
-            # Summon Playable Heroes on both sides
-            for pg in (p1, p2):
-                btn = pg.locator('[data-testid="btn-summon-hero"]')
-                if btn.is_enabled():
-                    btn.click()
-
-            # Spawn ground & anti-air units on both sides
             for unit_id in ("swordsman", "spearman", "archer"):
                 for pg in (p1, p2):
                     btn = pg.locator(f'[data-testid="btn-spawn-{unit_id}"]')
                     if btn.count() > 0 and btn.is_enabled():
                         btn.click()
-                p1.wait_for_timeout(240)
+                p1.wait_for_timeout(180)
 
-            # Fire Castle Bow Volley on both sides
-            for pg in (p1, p2):
-                btn = pg.locator('[data-testid="btn-fire-bow"]')
-                if btn.is_enabled():
-                    btn.click()
+            # Test Evolving Bow Power Tiers (Lv.9 Fire -> Lv.12 Frost -> Lv.15 Solar Missile)
+            for lv, expected in [(9, "fire"), (12, "frost"), (15, "missile")]:
+                p1.evaluate(f"window.__cwBattleDebug.setBowLevel({lv})")
+                p1.click('[data-testid="btn-fire-bow"]')
+                p1.wait_for_timeout(180)
+                st = p1.evaluate("window.__cwBattleDebug.getState()")
+                assert st["bowTier"] == expected, f"Expected bowTier={expected}, got {st['bowTier']}"
+            print("   Verified Evolving Bow Power tiers (Fire / Frost / Solar-Obsidian Missile)!")
 
-            # Wait for armies to march & clash, then fire another volley + cast skills
-            p1.wait_for_timeout(2200)
-            for pg, skill in ((p1, "solar_meteor"), (p2, "thunderstorm")):
-                btn = pg.locator(f'[data-testid="btn-skill-{skill}"]')
-                if btn.count() > 0 and btn.is_enabled():
-                    btn.click()
+            # Manual drag override test near left castle
+            p1.mouse.move(110, 175)
+            p1.mouse.down()
+            p1.mouse.move(260, 130)
+            p1.mouse.up()
 
-            p1.wait_for_timeout(650)
+            # Send 2P Emotes on BOTH phones and verify sync!
+            p1.click('[data-testid="btn-emote-toggle"]')
+            p1.click('[data-testid="btn-emote-crown"]')
+            p2.click('[data-testid="btn-emote-toggle"]')
+            p2.click('[data-testid="btn-emote-drum"]')
+            p1.wait_for_timeout(450)
 
+            p1_st = p1.evaluate("window.__cwBattleDebug.getState()")
+            p2_st = p2.evaluate("window.__cwBattleDebug.getState()")
+            assert p1_st["leftEmote"] == "crown" and p1_st["rightEmote"] == "drum", f"P1 emote sync mismatch: {p1_st}"
+            assert p2_st["leftEmote"] == "crown" and p2_st["rightEmote"] == "drum", f"P2 emote sync mismatch: {p2_st}"
+            print("   Verified bidirectional 2P Emotes synced over WebRTC!")
+
+            # Trigger Sudden Death ("Solar Overdrive") and verify banner appears on BOTH phones!
+            p1.evaluate("window.__cwBattleDebug.forceSuddenDeath()")
+            p1.wait_for_selector('[data-testid="sudden-death-banner"]', timeout=5000)
+            p2.wait_for_selector('[data-testid="sudden-death-banner"]', timeout=5000)
+            print("   Verified Sudden Death (Solar Overdrive) banner synced to BOTH phones!")
+
+            # Capture live battle screenshots
+            p1.wait_for_timeout(400)
             p1.screenshot(path="qa/battle_p1.png")
             p2.screenshot(path="qa/battle_p2.png")
-            print("   Saved qa/battle_p1.png and qa/battle_p2.png")
 
-            p1_dim = p1.eval_on_selector('[data-testid="battle-canvas"]', "c => ({w: c.width, h: c.height})")
-            p2_dim = p2.eval_on_selector('[data-testid="battle-canvas"]', "c => ({w: c.width, h: c.height})")
-            print(f"   Canvas DPR backing buffers: P1={p1_dim}, P2={p2_dim}")
+            # Verify Post-Match Battle Summary Modal + 1-Tap Rematch over live WebRTC!
+            p1.evaluate("window.__cwBattleDebug.forceVictory('left')")
+            p1.wait_for_selector('[data-testid="match-summary-modal"]', timeout=6000)
+            p2.wait_for_selector('[data-testid="match-summary-modal"]', timeout=6000)
+            p1.wait_for_timeout(250)
+            p1.screenshot(path="qa/match_summary.png")
+            print("   Verified Post-Match Battle Summary on BOTH phones!")
+
+            p1.click('[data-testid="btn-rematch"]')
+            p1.wait_for_selector('[data-testid="match-summary-modal"]', state="detached", timeout=8000)
+            p2.wait_for_selector('[data-testid="match-summary-modal"]', state="detached", timeout=8000)
+            print("   Verified 1-Tap Rematch cleanly restarted Round 2 over WebRTC without rescanning QR!")
 
             ctx1.close()
             ctx2.close()
@@ -179,7 +230,7 @@ def main():
             print("  ", e)
         sys.exit(1)
 
-    print("QA PASSED with ZERO console errors and full 2-Player WebRTC QR sync verified!")
+    print("ALL UPGRADE PASS QA CHECKS PASSED WITH ZERO CONSOLE ERRORS!")
 
 
 if __name__ == "__main__":

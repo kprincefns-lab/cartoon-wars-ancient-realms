@@ -6,6 +6,7 @@ import { ArrowLeft, Copy, Check, Wifi, Swords, Scale, Flame, Users, Loader2 } fr
 import { ARENAS, buildLoadout } from "@/game/data";
 import { ArenaId, FairnessMode, HostMessage, PlayerLoadout, PlayerProgress } from "@/game/types";
 import { PeerConnectionStatus, WebRTCPeerManager } from "@/net/peerManager";
+import { FullscreenButton, IOSFullscreenTip } from "@/components/FullscreenControls";
 
 interface Lobby2PProps {
   initialMode: "host" | "join";
@@ -205,6 +206,14 @@ export function Lobby2P({
             bowDamageLv: 4,
             bowRangeLv: 4,
             bowRateLv: 4,
+            maxEnergyLv: 4,
+            energyRegenLv: 4,
+            misc: {
+              unitCooldownLevel: 3,
+              goldBonusLevel: 2,
+              baseMaxManaLevel: 2,
+              baseManaRegenLevel: 2,
+            },
             deck: guestLoadout.deck.map((d) => ({ ...d, level: 5, tech: 2 })),
             hero: {
               ...guestLoadout.hero,
@@ -277,19 +286,23 @@ export function Lobby2P({
           </button>
         </div>
 
-        {/* Live Status Pill */}
-        <div
-          data-testid="p2p-status"
-          className={`flex items-center gap-1.5 rounded-lg border-2 border-[#111] px-2.5 py-1 text-[11px] font-black ${
-            status === "connected"
-              ? "bg-[#22c55e] text-[#111]"
-              : status === "error"
-              ? "bg-[#ef4444] text-white"
-              : "bg-[#2b241d] text-[#ffd166]"
-          }`}
-        >
-          {status === "connected" ? <Wifi className="h-3.5 w-3.5" /> : <Loader2 className="h-3.5 w-3.5 animate-spin" />}
-          <span>{status === "connected" ? `CONNECTED${rtt ? ` (${rtt}ms)` : ""}` : status.toUpperCase()}</span>
+        {/* Live Status Pill + iOS Tip + Fullscreen */}
+        <div className="flex items-center gap-1.5">
+          <IOSFullscreenTip />
+          <div
+            data-testid="p2p-status"
+            className={`flex items-center gap-1.5 rounded-lg border-2 border-[#111] px-2.5 py-1 text-[11px] font-black ${
+              status === "connected"
+                ? "bg-[#22c55e] text-[#111]"
+                : status === "error"
+                ? "bg-[#ef4444] text-white"
+                : "bg-[#2b241d] text-[#ffd166]"
+            }`}
+          >
+            {status === "connected" ? <Wifi className="h-3.5 w-3.5" /> : <Loader2 className="h-3.5 w-3.5 animate-spin" />}
+            <span>{status === "connected" ? `CONNECTED${rtt ? ` (${rtt}ms)` : ""}` : status.toUpperCase()}</span>
+          </div>
+          <FullscreenButton />
         </div>
       </header>
 

@@ -1,12 +1,15 @@
 import {
   ArenaId,
+  BowTierId,
   CampaignStage,
   ComputedHeroStats,
   ComputedUnitStats,
+  EmoteId,
   FairnessMode,
   HeroDefinition,
   HeroId,
   HeroStatsAllocation,
+  MiscUpgradesProgress,
   PlayerLoadout,
   PlayerProgress,
   SkillDefinition,
@@ -23,6 +26,16 @@ export const LEFT_CASTLE_X = 135;
 export const RIGHT_CASTLE_X = WORLD_WIDTH - 135;
 export const CASTLE_FRONT_OFFSET = 86;
 export const FIXED_DT = 1 / 60;
+export const SUDDEN_DEATH_TIME_SEC = 180; // 3:00 Solar Overdrive
+
+export const EMOTES: Record<EmoteId, { id: EmoteId; icon: string; label: string }> = {
+  laugh: { id: "laugh", icon: "😂", label: "Laughing Mask" },
+  drum: { id: "drum", icon: "🥁", label: "War Drum" },
+  sweat: { id: "sweat", icon: "😅", label: "Close Call" },
+  crown: { id: "crown", icon: "👑", label: "GG Crown" },
+};
+
+export const EMOTE_ORDER: EmoteId[] = ["laugh", "drum", "sweat", "crown"];
 
 export const MANA_LEVELS: { level: number; maxMana: number; regen: number; upgradeCost: number }[] = [
   { level: 1, maxMana: 200, regen: 17, upgradeCost: 95 },
@@ -142,7 +155,7 @@ export const UNITS: Record<UnitId, UnitDefinition> = {
     range: 48,
     speed: 46,
     targetAir: false,
-    kbResist: 0.8,
+    kbResist: 0.84,
     unlockCost: 0,
     spriteKey: "unit_shield_guard",
     accentColor: "#cd8434",
@@ -637,6 +650,85 @@ export const CAMPAIGN_STAGES: CampaignStage[] = [
   },
 ];
 
+// --- Evolving Bow Power Tiers (Iconic Cartoon Wars 2 Progression) ---
+
+export interface BowTierInfo {
+  id: BowTierId;
+  name: string;
+  shortLabel: string;
+  shots: number;
+  color: string;
+  energyCost: number;
+  description: string;
+}
+
+export function getBowPowerTier(bowDamageLv: number): BowTierInfo {
+  if (bowDamageLv >= 15) {
+    return {
+      id: "missile",
+      name: "Solar-Obsidian Missiles",
+      shortLabel: "MISSILE",
+      shots: 2,
+      color: "#ff5c28",
+      energyCost: 30,
+      description: "Explosive AoE missiles with heavy knockback & stun",
+    };
+  }
+  if (bowDamageLv >= 12) {
+    return {
+      id: "frost",
+      name: "Frost / Jade Arrows",
+      shortLabel: "FROST",
+      shots: 3,
+      color: "#2ee6c5",
+      energyCost: 26,
+      description: "3-arrow jade volley chilling & slowing foes by 30%",
+    };
+  }
+  if (bowDamageLv >= 9) {
+    return {
+      id: "fire",
+      name: "Fire Arrows",
+      shortLabel: "FIRE",
+      shots: 3,
+      color: "#ff7315",
+      energyCost: 25,
+      description: "3-arrow flaming volley applying burning DoT & embers",
+    };
+  }
+  if (bowDamageLv >= 6) {
+    return {
+      id: "triple",
+      name: "Triple Volley",
+      shortLabel: "TRIPLE",
+      shots: 3,
+      color: "#fbbf24",
+      energyCost: 24,
+      description: "3-arrow fan volley sweeping wide formations",
+    };
+  }
+  if (bowDamageLv >= 3) {
+    return {
+      id: "double",
+      name: "Double Shot",
+      shortLabel: "DOUBLE",
+      shots: 2,
+      color: "#ffd166",
+      energyCost: 22,
+      description: "2-arrow spread volley for doubled coverage",
+    };
+  }
+  return {
+    id: "single",
+    name: "Single Arrow",
+    shortLabel: "SINGLE",
+    shots: 1,
+    color: "#fde68a",
+    energyCost: 20,
+    description: "Classic precision obsidian-tipped war arrow",
+  };
+}
+
 // --- Formulas ---
 
 export function getTechMultiplier(tech: 1 | 2 | 3): number {
@@ -671,15 +763,39 @@ export function getCastleUpgradeCost(level: number): number {
   return Math.round(85 + level * 65 + Math.pow(level, 1.5) * 20);
 }
 
-export function computeCastleMetrics(hpLv: number, dmgLv: number, rangeLv: number, rateLv: number) {
+export function getMiscUpgradeCost(level: number): number {
+  return Math.round(110 + level * 85 + Math.pow(level, 1.55) * 26);
+}
+
+export function computeMiscMetrics(misc: MiscUpgradesProgress) {
+  return {
+    unitCooldownMult: Math.max(0.55, Number((1 - (misc.unitCooldownLevel - 1) * 0.045).toFixed(3))),
+    goldBonusMult: Number((1 + (misc.goldBonusLevel - 1) * 0.14).toFixed(2)),
+    baseMaxManaBonus: (misc.baseMaxManaLevel - 1) * 28,
+    baseManaRegenBonus: Number(((misc.baseManaRegenLevel - 1) * 2.2).toFixed(1)),
+  };
+}
+
+export function computeCastleMetrics(
+  hpLv: number,
+  dmgLv: number,
+  rangeLv: number,
+  rateLv: number,
+  maxEnergyLv = 1,
+  energyRegenLv = 1
+) {
   const tier: 1 | 2 | 3 = hpLv >= 8 ? 3 : hpLv >= 4 ? 2 : 1;
+  const bowTier = getBowPowerTier(dmgLv);
   return {
     maxHp: 1200 + (hpLv - 1) * 320,
     tier,
-    bowDamage: 42 + (dmgLv - 1) * 14,
-    bowRangeSpeed: 660 + (rangeLv - 1) * 34,
-    bowRateRegen: 34 + (rateLv - 1) * 5.5,
-    bowMultiShot: rateLv >= 8 ? 3 : rateLv >= 4 ? 2 : 1,
+    bowDamage: 40 + (dmgLv - 1) * 13,
+    bowRangeSpeed: 680 + (rangeLv - 1) * 34,
+    bowFireDelay: Math.max(0.28, 0.72 - (rateLv - 1) * 0.03),
+    bowTier,
+    bowMultiShot: bowTier.shots,
+    bowMaxEnergy: 100 + (maxEnergyLv - 1) * 18,
+    bowEnergyRegen: 28 + (energyRegenLv - 1) * 4.5,
   };
 }
 
@@ -719,7 +835,7 @@ export function createInitialProgress(): PlayerProgress {
     };
   }
   return {
-    version: 1,
+    version: 2,
     playerName: "Commander",
     gold: 420,
     stones: 5,
@@ -729,6 +845,14 @@ export function createInitialProgress(): PlayerProgress {
       bowDamageLevel: 1,
       bowRangeLevel: 1,
       bowRateLevel: 1,
+      maxEnergyLevel: 1,
+      energyRegenLevel: 1,
+    },
+    misc: {
+      unitCooldownLevel: 1,
+      goldBonusLevel: 1,
+      baseMaxManaLevel: 1,
+      baseManaRegenLevel: 1,
     },
     units,
     equippedUnits: ["swordsman", "spearman", "archer", "shield_guard", "wizard", "angel"],
@@ -737,6 +861,7 @@ export function createInitialProgress(): PlayerProgress {
     equippedSkills: ["solar_meteor", "thunderstorm", "mana_surge"],
     preferredArena: "aztec",
     muted: false,
+    autoBowEnabled: true,
   };
 }
 
@@ -745,9 +870,18 @@ export function buildLoadout(progress: PlayerProgress, fairness: FairnessMode = 
     return {
       name: progress.playerName || "Commander",
       castleHpLv: 4,
-      bowDamageLv: 4,
+      bowDamageLv: 4, // Double Shot tier in Balanced PvP!
       bowRangeLv: 4,
       bowRateLv: 4,
+      maxEnergyLv: 4,
+      energyRegenLv: 4,
+      misc: {
+        unitCooldownLevel: 3,
+        goldBonusLevel: 2,
+        baseMaxManaLevel: 2,
+        baseManaRegenLevel: 2,
+      },
+      autoBowInitial: progress.autoBowEnabled,
       deck: progress.equippedUnits.slice(0, 6).map((id) => ({ id, level: 5, tech: 2 as const })),
       hero: {
         id: progress.equippedHero,
@@ -765,6 +899,10 @@ export function buildLoadout(progress: PlayerProgress, fairness: FairnessMode = 
     bowDamageLv: progress.castle.bowDamageLevel,
     bowRangeLv: progress.castle.bowRangeLevel,
     bowRateLv: progress.castle.bowRateLevel,
+    maxEnergyLv: progress.castle.maxEnergyLevel,
+    energyRegenLv: progress.castle.energyRegenLevel,
+    misc: { ...progress.misc },
+    autoBowInitial: progress.autoBowEnabled,
     deck: progress.equippedUnits.slice(0, 6).map((id) => ({
       id,
       level: progress.units[id]?.level ?? 1,
@@ -786,6 +924,15 @@ export function buildCampaignEnemyLoadout(stage: CampaignStage): PlayerLoadout {
     bowDamageLv: stage.enemyCastleLv,
     bowRangeLv: Math.max(1, stage.enemyCastleLv - 1),
     bowRateLv: stage.enemyCastleLv,
+    maxEnergyLv: stage.enemyCastleLv,
+    energyRegenLv: stage.enemyCastleLv,
+    misc: {
+      unitCooldownLevel: Math.min(8, Math.max(1, Math.ceil(stage.stage / 2))),
+      goldBonusLevel: 1,
+      baseMaxManaLevel: Math.min(6, Math.max(1, Math.ceil(stage.stage / 2))),
+      baseManaRegenLevel: Math.min(6, Math.max(1, Math.ceil(stage.stage / 2))),
+    },
+    autoBowInitial: true,
     deck: stage.enemyDeck.map((id) => ({
       id,
       level: stage.enemyUnitLv,

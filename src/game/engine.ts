@@ -1,16 +1,20 @@
+import { triggerHaptic } from "@/lib/device";
 import { sfx } from "./audio";
 import {
   AIR_Y,
   CASTLE_FRONT_OFFSET,
   computeCastleMetrics,
   computeHeroStats,
+  computeMiscMetrics,
   computeUnitStats,
+  getBowPowerTier,
   GROUND_Y,
   HEROES,
   LEFT_CASTLE_X,
   MANA_LEVELS,
   RIGHT_CASTLE_X,
   SKILLS,
+  SUDDEN_DEATH_TIME_SEC,
   UNITS,
   WORLD_WIDTH,
 } from "./data";
@@ -20,6 +24,7 @@ import {
   BattleParticle,
   BattleProjectile,
   CompactBattleSnapshot,
+  EmoteId,
   FloatingText,
   GameMode,
   MatchSummaryStats,
@@ -40,6 +45,8 @@ export interface EngineConfig {
   isGuestMirror?: boolean; // true when Guest phone renders Host snapshots
 }
 
+const GRAVITY_BOW = 540;
+
 export class BattleEngine {
   readonly mode: GameMode;
   readonly arena: ArenaId;
@@ -47,13 +54,14 @@ export class BattleEngine {
   readonly isGuestMirror: boolean;
   private aiIntervalSec: number;
   private aiSpawnTimer = 1.6;
-  private aiBowTimer = 2.4;
   private aiSkillTimer = 9.0;
 
   tick = 0;
   time = 0;
+  suddenDeath = false;
   winner: Side | null = null;
   nextUid = 1;
+  cameraShake = 0;
 
   left: SideBattleState;
   right: SideBattleState;
@@ -63,9 +71,7 @@ export class BattleEngine {
   particles: BattleParticle[] = [];
   floatingTexts: FloatingText[] = [];
 
-  // Snapshot event queue for WebRTC broadcast
   private pendingNetEvents: CompactBattleSnapshot["events"] = [];
-  // Guest interpolation targets
   private interpTargets = new Map<number, { x: number; y: number }>();
 
   constructor(cfg: EngineConfig) {
@@ -78,7 +84,6 @@ export class BattleEngine {
     this.left = this.createSideState("left", cfg.leftLoadout);
     this.right = this.createSideState("right", cfg.rightLoadout);
 
-    // In Hero Raid or PvP Hero Duel, immediately summon both heroes in the center arena!
     if ((this.mode === "hero_raid" || this.mode === "pvp_hero") && !this.isGuestMirror) {
       this.left.mana = 140;
       this.right.mana = 140;
@@ -96,11 +101,22 @@ export class BattleEngine {
       loadout.castleHpLv,
       loadout.bowDamageLv,
       loadout.bowRangeLv,
-      loadout.bowRateLv
+      loadout.bowRateLv,
+      loadout.maxEnergyLv ?? 1,
+      loadout.energyRegenLv ?? 1
+    );
+    const misc = computeMiscMetrics(
+      loadout.misc ?? {
+        unitCooldownLevel: 1,
+        goldBonusLevel: 1,
+        baseMaxManaLevel: 1,
+        baseManaRegenLevel: 1,
+      }
     );
     const isHeroMode = this.mode === "hero_raid" || this.mode === "pvp_hero";
     const maxHp = isHeroMode ? Math.round(cm.maxHp * 0.7) : cm.maxHp;
     const m0 = MANA_LEVELS[0];
+
     return {
       side,
       name: loadout.name,
@@ -110,23 +126,36 @@ export class BattleEngine {
       castleShieldTimer: 0,
       bowDamage: cm.bowDamage,
       bowRangeSpeed: cm.bowRangeSpeed,
-      bowRateRegen: cm.bowRateRegen,
+      bowFireDelay: cm.bowFireDelay,
+      bowFireCooldown: 0,
+      bowTier: cm.bowTier.id,
       bowMultiShot: cm.bowMultiShot,
-      bowEnergy: 100,
+      bowEnergy: cm.bowMaxEnergy,
+      bowMaxEnergy: cm.bowMaxEnergy,
+      bowEnergyRegen: cm.bowEnergyRegen,
+      energyRegenPauseTimer: 0,
       bowAimAngle: side === "left" ? -0.45 : Math.PI + 0.45,
+      autoBowEnabled: loadout.autoBowInitial ?? (side === "right" && this.aiEnabled ? true : true),
+      autoBowCooling: false,
+      manualOverrideTimer: 0,
       mana: 95,
       manaLevel: 1,
-      maxMana: m0.maxMana,
-      manaRegen: m0.regen,
+      maxMana: m0.maxMana + misc.baseMaxManaBonus,
+      manaRegen: m0.regen + misc.baseManaRegenBonus,
+      unitCooldownMult: misc.unitCooldownMult,
+      goldBonusMult: misc.goldBonusMult,
       unitCooldowns: {},
       skillCooldowns: {},
       heroRespawnCd: 0,
       heroAlive: false,
       heroManualMode: false,
       hasteGlobalTimer: 0,
+      activeEmote: null,
       unitsSpawned: 0,
       unitsKilled: 0,
+      arrowsLanded: 0,
       damageDealt: 0,
+      killGoldEarned: 0,
       loadout,
     };
   }
@@ -139,7 +168,51 @@ export class BattleEngine {
     return side === "left" ? this.right : this.left;
   }
 
-  // --- Commands (callable locally or from WebRTC Host handler) ---
+  addShake(amount: number) {
+    this.cameraShake = Math.min(14, Math.max(this.cameraShake, amount));
+  }
+
+  setAutoBow(side: Side, enabled: boolean) {
+    const st = this.getSide(side);
+    st.autoBowEnabled = enabled;
+    if (!enabled) {
+      st.autoBowCooling = false;
+    }
+  }
+
+  notifyManualAim(side: Side) {
+    const st = this.getSide(side);
+    st.manualOverrideTimer = 1.5;
+  }
+
+  triggerEmote(side: Side, emote: EmoteId) {
+    const st = this.getSide(side);
+    st.activeEmote = { emote, timer: 3.2 };
+    this.recordNetEvent({
+      t: "emote",
+      x: side === "left" ? LEFT_CASTLE_X : RIGHT_CASTLE_X,
+      y: GROUND_Y - 220,
+      v: `${side}:${emote}`,
+    });
+    sfx.playSpawnPop();
+  }
+
+  forceSuddenDeath() {
+    if (!this.suddenDeath) {
+      this.activateSuddenDeath();
+    }
+  }
+
+  private activateSuddenDeath() {
+    this.suddenDeath = true;
+    this.addShake(9);
+    this.pushText(WORLD_WIDTH * 0.5, 130, "SOLAR OVERDRIVE! 2x MANA!", "#ff5c28", 1.5);
+    this.recordNetEvent({ t: "sudden_death", x: WORLD_WIDTH * 0.5, y: 130, c: "#ff5c28", v: "SOLAR OVERDRIVE!" });
+    sfx.playWarDrum();
+    triggerHaptic([25, 40, 25]);
+  }
+
+  // --- Commands ---
 
   spawnUnit(side: Side, unitId: UnitId): boolean {
     if (this.winner || this.isGuestMirror) return false;
@@ -152,7 +225,8 @@ export class BattleEngine {
     if (st.mana < stats.manaCost) return false;
 
     st.mana -= stats.manaCost;
-    st.unitCooldowns[unitId] = stats.cooldown;
+    const sdMult = this.suddenDeath ? 0.75 : 1.0;
+    st.unitCooldowns[unitId] = Math.max(0.45, stats.cooldown * st.unitCooldownMult * sdMult);
     st.unitsSpawned += 1;
 
     const spawnX = side === "left" ? LEFT_CASTLE_X + CASTLE_FRONT_OFFSET + 6 : RIGHT_CASTLE_X - CASTLE_FRONT_OFFSET - 6;
@@ -186,6 +260,11 @@ export class BattleEngine {
       auraTimer: 0.6,
       healTimer: 2.2,
       hasteBuffTimer: 0,
+      burnTimer: 0,
+      burnDps: 0,
+      burnTickAcc: 0,
+      slowTimer: 0,
+      stunTimer: 0,
       heroSkillCd: 0,
       spriteKey: def.spriteKey,
       renderHeight: def.renderHeight,
@@ -205,8 +284,11 @@ export class BattleEngine {
     st.mana -= cur.upgradeCost;
     st.manaLevel += 1;
     const next = MANA_LEVELS[st.manaLevel - 1];
-    st.maxMana = next.maxMana;
-    st.manaRegen = next.regen;
+    const misc = computeMiscMetrics(
+      st.loadout.misc ?? { unitCooldownLevel: 1, goldBonusLevel: 1, baseMaxManaLevel: 1, baseManaRegenLevel: 1 }
+    );
+    st.maxMana = next.maxMana + misc.baseMaxManaBonus;
+    st.manaRegen = next.regen + misc.baseManaRegenBonus;
 
     const cx = side === "left" ? LEFT_CASTLE_X + 20 : RIGHT_CASTLE_X - 20;
     this.pushText(cx, GROUND_Y - 145, `MANA LV.${st.manaLevel}!`, "#4dd2ff", 1.25);
@@ -216,43 +298,70 @@ export class BattleEngine {
     return true;
   }
 
-  fireCastleBow(side: Side, angle: number, power = 1): boolean {
+  fireCastleBow(side: Side, angle: number, power = 1, isManual = true): boolean {
     if (this.winner || this.isGuestMirror) return false;
     const st = this.getSide(side);
-    if (st.bowEnergy < 26) return false;
-    st.bowEnergy = Math.max(0, st.bowEnergy - 28);
+    const tierInfo = getBowPowerTier(st.loadout.bowDamageLv);
+    if (st.bowFireCooldown > 0) return false;
+    if (st.bowEnergy < tierInfo.energyCost) return false;
+
+    st.bowEnergy = Math.max(0, st.bowEnergy - tierInfo.energyCost);
+    st.bowFireCooldown = st.bowFireDelay;
+    // Authentic CW2 Castle Energy: pause regen while actively firing!
+    st.energyRegenPauseTimer = Math.max(0.45, st.bowFireDelay * 0.92);
     st.bowAimAngle = angle;
+
+    if (isManual) {
+      st.manualOverrideTimer = 1.5;
+    }
 
     const clampedPower = Math.max(0.45, Math.min(1.15, power));
     const turretX = side === "left" ? LEFT_CASTLE_X + 34 : RIGHT_CASTLE_X - 34;
     const turretY = GROUND_Y - 146;
     const baseSpeed = st.bowRangeSpeed * clampedPower;
 
-    const shots = st.bowMultiShot;
+    const shots = tierInfo.shots;
+    const projKind: BattleProjectile["kind"] =
+      tierInfo.id === "missile"
+        ? "solar_missile"
+        : tierInfo.id === "frost"
+        ? "frost_arrow"
+        : tierInfo.id === "fire"
+        ? "fire_arrow"
+        : "bow_arrow";
+
     for (let i = 0; i < shots; i++) {
-      const spread = shots === 1 ? 0 : (i - (shots - 1) / 2) * 0.065;
+      const spread = shots === 1 ? 0 : (i - (shots - 1) / 2) * (tierInfo.id === "missile" ? 0.08 : 0.055);
       const a = angle + spread;
+      const dmgMult = tierInfo.id === "missile" ? 1.25 : shots === 3 ? 0.78 : shots === 2 ? 0.88 : 1.0;
+
       this.projectiles.push({
         uid: this.nextUid++,
         side,
-        kind: "bow_arrow",
+        kind: projKind,
         x: turretX,
         y: turretY,
         vx: Math.cos(a) * baseSpeed,
         vy: Math.sin(a) * baseSpeed,
-        gravity: 540,
-        damage: Math.round(st.bowDamage * (shots > 1 ? 0.86 : 1)),
-        aoeRadius: st.loadout.bowDamageLv >= 6 ? 34 : 0,
+        gravity: tierInfo.id === "missile" ? 410 : GRAVITY_BOW,
+        damage: Math.round(st.bowDamage * dmgMult),
+        aoeRadius: tierInfo.id === "missile" ? 95 : tierInfo.id === "fire" ? 36 : 0,
         targetAir: true,
-        pierce: st.loadout.bowDamageLv >= 9 ? 2 : 1,
-        color: side === "left" ? "#ffd166" : "#ff6b6b",
+        pierce: tierInfo.id === "missile" ? 1 : st.loadout.bowDamageLv >= 10 ? 2 : 1,
+        color: tierInfo.color,
         life: 3.4,
         hitIds: [],
+        fromCastleBow: true,
+        burnDps: tierInfo.id === "fire" ? Math.round(st.bowDamage * 0.24) : 0,
+        slowDuration: tierInfo.id === "frost" ? 3.4 : 0,
+        knockbackForce: tierInfo.id === "missile" ? 235 : 75 + st.loadout.bowDamageLv * 5,
+        stunDuration: tierInfo.id === "missile" ? 0.45 : 0,
       });
     }
 
     this.recordNetEvent({ t: "bow", x: turretX, y: turretY });
-    sfx.playBowTwang();
+    if (tierInfo.id === "missile") sfx.playExplosion();
+    else sfx.playBowTwang();
     return true;
   }
 
@@ -296,6 +405,11 @@ export class BattleEngine {
       auraTimer: 0,
       healTimer: 0,
       hasteBuffTimer: 0,
+      burnTimer: 0,
+      burnDps: 0,
+      burnTickAcc: 0,
+      slowTimer: 0,
+      stunTimer: 0,
       heroSkillCd: 2.0,
       spriteKey: def.spriteKey,
       renderHeight: def.renderHeight,
@@ -308,6 +422,7 @@ export class BattleEngine {
     this.spawnRing(spawnX, GROUND_Y - 35, def.accentColor, 72);
     this.recordNetEvent({ t: "skill", x: spawnX, y: GROUND_Y - 35, c: def.accentColor, v: def.name });
     sfx.playWarDrum();
+    triggerHaptic(18);
     return true;
   }
 
@@ -337,6 +452,7 @@ export class BattleEngine {
 
     st.mana -= def.manaCost;
     st.skillCooldowns[skillId] = def.cooldown;
+    triggerHaptic(20);
 
     const enemies = this.entities.filter((e) => e.side !== side && e.hp > 0);
     const dir = side === "left" ? 1 : -1;
@@ -375,7 +491,6 @@ export class BattleEngine {
     }
 
     if (skillId === "solar_meteor") {
-      // Find densest enemy cluster X or default midfield
       let targetX = side === "left" ? WORLD_WIDTH * 0.56 : WORLD_WIDTH * 0.44;
       if (enemies.length > 0) {
         let bestCount = -1;
@@ -404,6 +519,7 @@ export class BattleEngine {
         color: "#ff5722",
         life: 2.5,
         hitIds: [],
+        stunDuration: 0.75,
       });
       this.pushText(targetX, 120, "SOLAR METEOR!", "#ff6b35", 1.35);
       sfx.playExplosion();
@@ -419,11 +535,12 @@ export class BattleEngine {
         this.recordNetEvent({ t: "bolt", x: fx, y: 10, tx: fx, ty: GROUND_Y, c: "#38d6f5" });
       } else {
         for (const t of targets) {
-          this.applyEntityDamage(t, dmg, side, dir * 120);
+          this.applyEntityDamage(t, dmg, side, dir * 125, { stun: 0.35 });
           this.spawnLightningBeam(t.x + (Math.random() - 0.5) * 30, 10, t.x, t.y - 24);
           this.recordNetEvent({ t: "bolt", x: t.x, y: 10, tx: t.x, ty: t.y - 24, c: "#38d6f5" });
         }
       }
+      this.addShake(5);
       sfx.playLightning();
       return true;
     }
@@ -434,6 +551,10 @@ export class BattleEngine {
   // --- Main Fixed-Timestep Simulation ---
 
   step(dt: number) {
+    if (this.cameraShake > 0) {
+      this.cameraShake = Math.max(0, this.cameraShake - dt * 26);
+    }
+
     if (this.isGuestMirror) {
       this.stepGuestVisuals(dt);
       return;
@@ -446,8 +567,17 @@ export class BattleEngine {
     this.tick += 1;
     this.time += dt;
 
+    // Sudden Death ("Solar Overdrive") at 3:00 in 2P PvP matches
+    if (!this.suddenDeath && (this.mode === "pvp_castle" || this.mode === "pvp_hero") && this.time >= SUDDEN_DEATH_TIME_SEC) {
+      this.activateSuddenDeath();
+    }
+
     this.stepSideEconomy(this.left, dt);
     this.stepSideEconomy(this.right, dt);
+
+    // Smart Auto-Shot Archery AI for both sides (when enabled and not overridden)
+    this.stepAutoBow(this.left);
+    this.stepAutoBow(this.right);
 
     if (this.aiEnabled) {
       this.stepAI(dt);
@@ -457,24 +587,49 @@ export class BattleEngine {
     this.stepProjectiles(dt);
     this.stepParticlesAndText(dt);
 
-    // Check victory
     if (this.left.castleHp <= 0) {
       this.left.castleHp = 0;
       this.winner = "right";
+      this.addShake(12);
       sfx.playVictory(false);
     } else if (this.right.castleHp <= 0) {
       this.right.castleHp = 0;
       this.winner = "left";
+      this.addShake(12);
       sfx.playVictory(true);
     }
   }
 
   private stepSideEconomy(st: SideBattleState, dt: number) {
-    st.mana = Math.min(st.maxMana, st.mana + st.manaRegen * dt);
-    st.bowEnergy = Math.min(100, st.bowEnergy + st.bowRateRegen * dt);
+    const manaMult = this.suddenDeath ? 2.0 : 1.0;
+    st.mana = Math.min(st.maxMana, st.mana + st.manaRegen * manaMult * dt);
+
+    if (st.bowFireCooldown > 0) st.bowFireCooldown = Math.max(0, st.bowFireCooldown - dt);
+    if (st.manualOverrideTimer > 0) st.manualOverrideTimer = Math.max(0, st.manualOverrideTimer - dt);
+
+    // Authentic CW2 Castle Energy: regenerates ONLY when not actively firing!
+    if (st.energyRegenPauseTimer > 0) {
+      st.energyRegenPauseTimer = Math.max(0, st.energyRegenPauseTimer - dt);
+    } else {
+      st.bowEnergy = Math.min(st.bowMaxEnergy, st.bowEnergy + st.bowEnergyRegen * dt);
+    }
+
+    // Auto-Bow Smart Energy Discipline Hysteresis (<15% pause -> >=45% resume)
+    const energyFrac = st.bowEnergy / Math.max(1, st.bowMaxEnergy);
+    if (energyFrac < 0.15) {
+      st.autoBowCooling = true;
+    } else if (st.autoBowCooling && energyFrac >= 0.45) {
+      st.autoBowCooling = false;
+    }
+
     if (st.castleShieldTimer > 0) st.castleShieldTimer = Math.max(0, st.castleShieldTimer - dt);
     if (st.hasteGlobalTimer > 0) st.hasteGlobalTimer = Math.max(0, st.hasteGlobalTimer - dt);
     if (st.heroRespawnCd > 0) st.heroRespawnCd = Math.max(0, st.heroRespawnCd - dt);
+
+    if (st.activeEmote) {
+      st.activeEmote.timer -= dt;
+      if (st.activeEmote.timer <= 0) st.activeEmote = null;
+    }
 
     for (const k of Object.keys(st.unitCooldowns)) {
       if (st.unitCooldowns[k] > 0) st.unitCooldowns[k] = Math.max(0, st.unitCooldowns[k] - dt);
@@ -484,15 +639,63 @@ export class BattleEngine {
     }
   }
 
+  private stepAutoBow(st: SideBattleState) {
+    if (!st.autoBowEnabled || st.autoBowCooling || st.manualOverrideTimer > 0) return;
+    if (st.bowFireCooldown > 0) return;
+    const tierInfo = getBowPowerTier(st.loadout.bowDamageLv);
+    if (st.bowEnergy < tierInfo.energyCost) return;
+
+    const turretX = st.side === "left" ? LEFT_CASTLE_X + 34 : RIGHT_CASTLE_X - 34;
+    const turretY = GROUND_Y - 146;
+    const maxRangePx = Math.min(1320, st.bowRangeSpeed * 1.48);
+
+    // Find highest-priority enemy inside bow range (closest threat to our castle, ground OR air)
+    let bestTarget: BattleEntity | null = null;
+    let bestScore = Infinity;
+    for (const e of this.entities) {
+      if (e.side === st.side || e.hp <= 0) continue;
+      const dist = Math.abs(e.x - turretX);
+      if (dist > maxRangePx || dist < 40) continue;
+      // Slight priority bonus for air threats and very close attackers
+      const score = dist * (e.lane === "air" ? 0.9 : 1.0);
+      if (score < bestScore) {
+        bestScore = score;
+        bestTarget = e;
+      }
+    }
+    if (!bestTarget) return;
+
+    // Exact Parabolic Ballistic Lead Solver (accounts for moving ground & flying targets)
+    const enemyDir = bestTarget.side === "left" ? 1 : -1;
+    const isMoving = bestTarget.attackAnim <= 0.05 && bestTarget.stunTimer <= 0;
+    const slowMult = bestTarget.slowTimer > 0 ? 0.7 : 1.0;
+    const estVx = isMoving ? enemyDir * bestTarget.speed * slowMult : 0;
+
+    const g = tierInfo.id === "missile" ? 410 : GRAVITY_BOW;
+    const baseDist = Math.abs(bestTarget.x - turretX);
+    const flightT = Math.max(0.22, Math.min(1.85, baseDist / (st.bowRangeSpeed * 0.86)));
+
+    const leadX = Math.max(LEFT_CASTLE_X + 40, Math.min(RIGHT_CASTLE_X - 40, bestTarget.x + estVx * flightT));
+    const leadY = bestTarget.y - bestTarget.renderHeight * 0.48;
+
+    const dx = leadX - turretX;
+    const dy = leadY - turretY;
+    const vx = dx / flightT;
+    const vy = (dy - 0.5 * g * flightT * flightT) / flightT;
+    const speedNeeded = Math.hypot(vx, vy);
+    const power = Math.max(0.48, Math.min(1.14, speedNeeded / st.bowRangeSpeed));
+    const angle = Math.atan2(vy, vx);
+
+    this.fireCastleBow(st.side, angle, power, false);
+  }
+
   private stepAI(dt: number) {
     const st = this.right;
 
-    // Auto-summon Enemy Hero when ready
     if (!st.heroAlive && st.heroRespawnCd <= 0 && this.time > 4) {
       this.summonHero("right", false);
     }
 
-    // Upgrade Mana Tower smartly when safe
     if (st.manaLevel < 5 && this.time > st.manaLevel * 18) {
       const cost = MANA_LEVELS[st.manaLevel - 1].upgradeCost;
       if (st.mana >= cost + 55) {
@@ -500,7 +703,6 @@ export class BattleEngine {
       }
     }
 
-    // Spawn units
     this.aiSpawnTimer -= dt;
     if (this.aiSpawnTimer <= 0) {
       this.aiSpawnTimer = this.aiIntervalSec * (0.78 + Math.random() * 0.45);
@@ -509,32 +711,11 @@ export class BattleEngine {
         return st.mana >= u.manaCost && (st.unitCooldowns[d.id] ?? 0) <= 0;
       });
       if (affordable.length > 0) {
-        // Weight slightly toward stronger units as mana grows
         const pick = affordable[Math.floor(Math.random() * affordable.length)];
         this.spawnUnit("right", pick.id);
       }
     }
 
-    // Enemy castle bow firing when player units get close
-    this.aiBowTimer -= dt;
-    if (this.aiBowTimer <= 0 && st.bowEnergy >= 32) {
-      const threats = this.entities.filter((e) => e.side === "left" && e.x > RIGHT_CASTLE_X - 740);
-      if (threats.length > 0) {
-        const t = threats[0];
-        const dx = t.x - (RIGHT_CASTLE_X - 34);
-        const dy = t.y - 24 - (GROUND_Y - 146);
-        const dist = Math.max(120, Math.abs(dx));
-        // Compute rough ballistic launch angle to the left
-        const elev = -Math.min(0.62, Math.max(0.18, dist / 1450));
-        const angle = Math.PI - elev + (dy > 0 ? 0.04 : -0.08);
-        this.fireCastleBow("right", angle, Math.min(1.05, Math.max(0.55, dist / 620)));
-        this.aiBowTimer = 1.85 + Math.random() * 0.9;
-      } else {
-        this.aiBowTimer = 0.8;
-      }
-    }
-
-    // Occasional AI skill cast
     this.aiSkillTimer -= dt;
     if (this.aiSkillTimer <= 0) {
       this.aiSkillTimer = 14 + Math.random() * 8;
@@ -559,7 +740,40 @@ export class BattleEngine {
       if (e.attackCd > 0) e.attackCd = Math.max(0, e.attackCd - dt);
       if (e.attackAnim > 0) e.attackAnim = Math.max(0, e.attackAnim - dt * 3.8);
       if (e.hasteBuffTimer > 0) e.hasteBuffTimer = Math.max(0, e.hasteBuffTimer - dt);
+      if (e.slowTimer > 0) e.slowTimer = Math.max(0, e.slowTimer - dt);
+      if (e.stunTimer > 0) e.stunTimer = Math.max(0, e.stunTimer - dt);
       if (e.heroSkillCd > 0) e.heroSkillCd = Math.max(0, e.heroSkillCd - dt);
+
+      // Fire Arrow Burning DoT
+      if (e.burnTimer > 0) {
+        e.burnTimer = Math.max(0, e.burnTimer - dt);
+        e.burnTickAcc += dt;
+        if (Math.random() < 0.25) {
+          this.particles.push({
+            x: e.x + (Math.random() - 0.5) * 18,
+            y: e.y - e.renderHeight * 0.5,
+            vx: (Math.random() - 0.5) * 20,
+            vy: -35 - Math.random() * 25,
+            size: 3.5,
+            color: "#ff6b1a",
+            life: 0.3,
+            maxLife: 0.3,
+            kind: "ember",
+          });
+        }
+        if (e.burnTickAcc >= 0.65) {
+          e.burnTickAcc = 0;
+          const bDmg = Math.max(2, Math.round(e.burnDps * 0.65));
+          e.hp -= bDmg;
+          e.hitFlash = 0.08;
+          this.getEnemySide(e.side).damageDealt += bDmg;
+          this.pushText(e.x, e.y - e.renderHeight - 2, `-${bDmg} BURN`, "#ff7b29", 0.78);
+          if (e.hp <= 0) {
+            deadUids.add(e.uid);
+            continue;
+          }
+        }
+      }
 
       // Knockback velocity decay
       if (Math.abs(e.vx) > 2) {
@@ -569,11 +783,16 @@ export class BattleEngine {
         e.vx = 0;
       }
 
+      if (e.stunTimer > 0) {
+        e.x = Math.max(LEFT_CASTLE_X + 55, Math.min(RIGHT_CASTLE_X - 55, e.x));
+        continue;
+      }
+
       const mySideState = this.getSide(e.side);
       const dir = e.side === "left" ? 1 : -1;
-      const hasteMult = mySideState.hasteGlobalTimer > 0 || e.hasteBuffTimer > 0 ? 1.42 : 1.0;
+      const slowMult = e.slowTimer > 0 ? 0.7 : 1.0;
+      const hasteMult = (mySideState.hasteGlobalTimer > 0 || e.hasteBuffTimer > 0 ? 1.42 : 1.0) * slowMult;
 
-      // Support unit passives: Drummer aura & Angel heal pulse
       if (e.kind === "unit" && e.unitId) {
         const def = UNITS[e.unitId];
         if (def.auraBuff) {
@@ -608,13 +827,11 @@ export class BattleEngine {
         }
       }
 
-      // Manual Hero Direct Control branch
       if (e.kind === "hero" && e.manualControl) {
         const move = e.moveDir ?? 0;
         if (move !== 0) {
           e.x += move * e.speed * hasteMult * dt;
         }
-        // Auto-attack if standing right next to enemy and player isn't holding move away
         const target = this.findNearestTarget(e);
         if (target && e.attackCd <= 0 && move === 0) {
           this.executeEntityAttack(e, target, hasteMult);
@@ -623,15 +840,15 @@ export class BattleEngine {
         continue;
       }
 
-      // Autonomous AI Hero skill auto-cast
       if (e.kind === "hero" && !e.manualControl && e.heroSkillCd <= 0) {
-        const nearEnemies = this.entities.filter((o) => o.side !== e.side && o.hp > 0 && Math.abs(o.x - e.x) < e.range + 90);
+        const nearEnemies = this.entities.filter(
+          (o) => o.side !== e.side && o.hp > 0 && Math.abs(o.x - e.x) < e.range + 90
+        );
         if (nearEnemies.length >= 1) {
           this.performHeroSkill(e);
         }
       }
 
-      // Standard Tug-of-War target acquisition
       const enemyCastleFront =
         e.side === "left" ? RIGHT_CASTLE_X - CASTLE_FRONT_OFFSET : LEFT_CASTLE_X + CASTLE_FRONT_OFFSET;
       const distToCastle = Math.abs(enemyCastleFront - e.x);
@@ -649,11 +866,9 @@ export class BattleEngine {
         e.x += dir * e.speed * hasteMult * dt;
       }
 
-      // Keep inside world bounds
       e.x = Math.max(LEFT_CASTLE_X + 55, Math.min(RIGHT_CASTLE_X - 55, e.x));
     }
 
-    // Remove dead entities
     if (deadUids.size > 0) {
       for (const e of this.entities) {
         if (deadUids.has(e.uid)) {
@@ -664,6 +879,12 @@ export class BattleEngine {
           }
           const killerSide = this.getEnemySide(e.side);
           killerSide.unitsKilled += 1;
+          // Kill Gold drop (scaled by CW2 Gold Drop Bonus!)
+          const baseGoldDrop = e.kind === "hero" ? 35 : Math.max(5, Math.round((UNITS[e.unitId ?? "swordsman"].manaCost) * 0.14));
+          const goldDrop = Math.round(baseGoldDrop * killerSide.goldBonusMult);
+          killerSide.killGoldEarned += goldDrop;
+          this.pushText(e.x, e.y - 46, `+${goldDrop}G`, "#ffd166", 0.85);
+
           this.spawnDeathParticles(e.x, e.y - e.renderHeight * 0.45, e.accentColor);
           this.recordNetEvent({ t: "death", x: e.x, y: e.y - 25, c: e.accentColor });
         }
@@ -681,7 +902,6 @@ export class BattleEngine {
       if (other.side === attacker.side || other.hp <= 0) continue;
       if (other.lane === "air" && !attacker.targetAir) continue;
       const dx = (other.x - attacker.x) * dir;
-      // Allow slight overlap behind (-28px) for melee clashes
       if (dx < -28 || dx > attacker.range) continue;
       const absD = Math.abs(other.x - attacker.x);
       if (absD < bestDist) {
@@ -693,26 +913,29 @@ export class BattleEngine {
   }
 
   private executeEntityAttack(attacker: BattleEntity, target: BattleEntity, hasteMult: number) {
-    attacker.attackCd = 1 / (attacker.attackRate * hasteMult);
+    attacker.attackCd = 1 / Math.max(0.25, attacker.attackRate * hasteMult);
     attacker.attackAnim = 1.0;
 
     const dir = attacker.side === "left" ? 1 : -1;
     const def = attacker.unitId ? UNITS[attacker.unitId] : null;
     const dmgBoost = attacker.hasteBuffTimer > 0 ? 1.18 : 1.0;
-    const finalAtk = Math.round(attacker.atk * dmgBoost);
+    const critChance = attacker.kind === "hero" || attacker.unitId === "assassin" ? 0.24 : 0.12;
+    const isCrit = Math.random() < critChance;
+    const finalAtk = Math.round(attacker.atk * dmgBoost * (isCrit ? 1.55 : 1.0));
 
-    // Suicide Bomber detonation!
     if (def?.suicideBomber) {
-      this.applyAoEDamage(attacker.side, target.x, target.y, def.aoeRadius ?? 110, finalAtk, true, dir * 210);
+      this.applyAoEDamage(attacker.side, target.x, target.y, def.aoeRadius ?? 110, finalAtk, true, dir * 230, { stun: 0.4 });
       this.spawnRing(target.x, target.y - 20, "#ff5722", def.aoeRadius ?? 110);
+      this.addShake(7);
       this.recordNetEvent({ t: "aoe", x: target.x, y: target.y - 20, c: "#ff5722" });
       sfx.playExplosion();
       attacker.hp = 0;
       return;
     }
 
-    // Ranged projectile unit or ranged hero
-    const projKind = def?.projectileType ?? (attacker.range > 130 ? (attacker.heroId === "mali_sage" ? "lightning" : "bullet") : null);
+    const projKind =
+      def?.projectileType ??
+      (attacker.range > 130 ? (attacker.heroId === "mali_sage" ? "lightning" : "bullet") : null);
     if (projKind) {
       const startX = attacker.x + dir * 20;
       const startY = attacker.y - attacker.renderHeight * 0.55;
@@ -720,9 +943,8 @@ export class BattleEngine {
       const ty = target.y - target.renderHeight * 0.45;
 
       if (projKind === "lightning") {
-        // Instant AoE lightning strike
         this.spawnLightningBeam(startX, startY, tx, ty);
-        this.applyAoEDamage(attacker.side, tx, ty, def?.aoeRadius ?? 82, finalAtk, true, dir * 75);
+        this.applyAoEDamage(attacker.side, tx, ty, def?.aoeRadius ?? 82, finalAtk, true, dir * 75, { isCrit });
         this.recordNetEvent({ t: "bolt", x: startX, y: startY, tx, ty, c: "#38d6f5" });
         sfx.playLightning();
       } else {
@@ -747,6 +969,7 @@ export class BattleEngine {
           color: attacker.accentColor,
           life: 1.6,
           hitIds: [],
+          knockbackForce: isCrit ? 120 : 65,
         });
         if (projKind === "bullet") sfx.playGunshot();
         else sfx.playBowTwang();
@@ -754,19 +977,25 @@ export class BattleEngine {
       return;
     }
 
-    // Melee strike (single or Golem AoE slam)
     if (def?.aoeRadius) {
-      this.applyAoEDamage(attacker.side, target.x, target.y, def.aoeRadius, finalAtk, false, dir * 160);
+      this.applyAoEDamage(attacker.side, target.x, target.y, def.aoeRadius, finalAtk, false, dir * 185, {
+        isCrit,
+        stun: 0.3,
+      });
       this.spawnRing(target.x, target.y - 12, attacker.accentColor, def.aoeRadius);
+      this.addShake(4);
       sfx.playExplosion();
     } else {
-      this.applyEntityDamage(target, finalAtk, attacker.side, dir * 85);
+      this.applyEntityDamage(target, finalAtk, attacker.side, dir * (isCrit ? 155 : 88), {
+        isCrit,
+        stun: isCrit ? 0.18 : 0,
+      });
       sfx.playSwordClash();
     }
   }
 
   private executeCastleAttack(attacker: BattleEntity, hasteMult: number) {
-    attacker.attackCd = 1 / (attacker.attackRate * hasteMult);
+    attacker.attackCd = 1 / Math.max(0.25, attacker.attackRate * hasteMult);
     attacker.attackAnim = 1.0;
 
     const enemySide = this.getEnemySide(attacker.side);
@@ -780,10 +1009,14 @@ export class BattleEngine {
     const hitX = attacker.side === "left" ? RIGHT_CASTLE_X - CASTLE_FRONT_OFFSET : LEFT_CASTLE_X + CASTLE_FRONT_OFFSET;
     this.pushText(hitX, GROUND_Y - 120, `-${dmg}`, "#ff4d4d", 1.05);
     this.spawnHitSparks(hitX, GROUND_Y - 75, "#ffd166", 6);
+    this.addShake(3.5);
+    this.recordNetEvent({ t: "shake", x: hitX, y: GROUND_Y - 75 });
+    triggerHaptic(12);
     sfx.playSwordClash();
 
     if (def?.suicideBomber) {
       this.spawnRing(hitX, GROUND_Y - 60, "#ff5722", 110);
+      this.addShake(8);
       sfx.playExplosion();
       attacker.hp = 0;
     }
@@ -798,7 +1031,6 @@ export class BattleEngine {
     } else if (Math.abs(enemyCastleFront - hero.x) <= hero.range + 22) {
       this.executeCastleAttack(hero, 1.05);
     } else {
-      // Whiff swing animation
       hero.attackAnim = 1.0;
       hero.attackCd = 0.35;
       sfx.playSwordClash();
@@ -818,20 +1050,24 @@ export class BattleEngine {
 
     this.pushText(hero.x, hero.y - 110, def.skillName.toUpperCase() + "!", def.accentColor, 1.2);
     this.spawnRing(hero.x, hero.y - 36, def.accentColor, 125);
+    this.addShake(6);
+    triggerHaptic(18);
     this.recordNetEvent({ t: "skill", x: hero.x, y: hero.y - 36, c: def.accentColor, v: def.skillName });
 
     if (hero.heroId === "classic_hero") {
-      this.applyAoEDamage(hero.side, hero.x, hero.y, 140, skillDmg, true, dir * 190);
+      this.applyAoEDamage(hero.side, hero.x, hero.y, 140, skillDmg, true, dir * 210, { isCrit: true, stun: 0.3 });
       sfx.playSwordClash();
     } else if (hero.heroId === "aztec_jaguar") {
       hero.x = Math.max(LEFT_CASTLE_X + 70, Math.min(RIGHT_CASTLE_X - 70, hero.x + dir * 125));
-      this.applyAoEDamage(hero.side, hero.x, hero.y, 130, skillDmg, true, dir * 210);
+      this.applyAoEDamage(hero.side, hero.x, hero.y, 130, skillDmg, true, dir * 220, { burnDps: 22, isCrit: true });
       sfx.playExplosion();
     } else if (hero.heroId === "zulu_lion") {
       const heal = Math.round(hero.maxHp * 0.16);
       hero.hp = Math.min(hero.maxHp, hero.hp + heal);
       this.pushText(hero.x, hero.y - 84, `+${heal}`, "#4ade80", 1.0);
-      this.applyAoEDamage(hero.side, hero.x + dir * 60, hero.y, 150, Math.round(skillDmg * 0.9), false, dir * 260);
+      this.applyAoEDamage(hero.side, hero.x + dir * 60, hero.y, 150, Math.round(skillDmg * 0.9), false, dir * 270, {
+        stun: 0.45,
+      });
       sfx.playWarDrum();
     } else if (hero.heroId === "obsidian_gunner") {
       const angles = [-0.28, -0.14, 0, 0.14, 0.28];
@@ -853,6 +1089,7 @@ export class BattleEngine {
           color: "#ff922b",
           life: 1.4,
           hitIds: [],
+          knockbackForce: 110,
         });
       }
       sfx.playGunshot();
@@ -862,7 +1099,7 @@ export class BattleEngine {
         .sort((a, b) => Math.abs(a.x - hero.x) - Math.abs(b.x - hero.x))
         .slice(0, 4);
       for (const t of enemies) {
-        this.applyEntityDamage(t, Math.round(skillDmg * 0.85), hero.side, dir * 100);
+        this.applyEntityDamage(t, Math.round(skillDmg * 0.85), hero.side, dir * 110, { stun: 0.3 });
         this.spawnLightningBeam(hero.x, hero.y - 70, t.x, t.y - 25);
         this.recordNetEvent({ t: "bolt", x: hero.x, y: hero.y - 70, tx: t.x, ty: t.y - 25, c: "#38d6f5" });
       }
@@ -877,27 +1114,51 @@ export class BattleEngine {
     radius: number,
     damage: number,
     hitAir: boolean,
-    knockbackVx: number
+    knockbackVx: number,
+    fx?: { isCrit?: boolean; burnDps?: number; slow?: number; stun?: number }
   ) {
     for (const other of this.entities) {
       if (other.side === attackerSide || other.hp <= 0) continue;
       if (other.lane === "air" && !hitAir) continue;
-      const d = Math.hypot(other.x - cx, (other.y - 24) - cy);
+      const d = Math.hypot(other.x - cx, other.y - 24 - cy);
       if (d <= radius) {
-        this.applyEntityDamage(other, damage, attackerSide, knockbackVx);
+        this.applyEntityDamage(other, damage, attackerSide, knockbackVx, fx);
       }
     }
   }
 
-  private applyEntityDamage(target: BattleEntity, rawDamage: number, attackerSide: Side, knockbackVx: number) {
+  private applyEntityDamage(
+    target: BattleEntity,
+    rawDamage: number,
+    attackerSide: Side,
+    knockbackVx: number,
+    fx?: { isCrit?: boolean; burnDps?: number; slow?: number; stun?: number }
+  ) {
     const dmg = Math.max(1, Math.round(rawDamage * (1 - target.defReduction)));
     target.hp -= dmg;
-    target.hitFlash = 0.13;
+    target.hitFlash = 0.14;
     target.vx += knockbackVx * (1 - target.kbResist);
     this.getSide(attackerSide).damageDealt += dmg;
 
-    this.pushText(target.x + (Math.random() - 0.5) * 14, target.y - target.renderHeight - 4, `${dmg}`, "#ffffff", 0.9);
-    this.spawnHitSparks(target.x, target.y - target.renderHeight * 0.5, target.accentColor, 4);
+    if (fx?.burnDps && fx.burnDps > 0) {
+      target.burnTimer = Math.max(target.burnTimer, 3.6);
+      target.burnDps = Math.max(target.burnDps, fx.burnDps);
+      this.pushText(target.x, target.y - target.renderHeight - 16, "BURN!", "#ff7315", 0.82);
+    }
+    if (fx?.slow && fx.slow > 0) {
+      target.slowTimer = Math.max(target.slowTimer, fx.slow);
+      this.pushText(target.x, target.y - target.renderHeight - 16, "SLOW!", "#2ee6c5", 0.82);
+    }
+    if (fx?.stun && fx.stun > 0 && target.kbResist < 0.85) {
+      target.stunTimer = Math.max(target.stunTimer, fx.stun * (1 - target.kbResist * 0.6));
+    }
+
+    if (fx?.isCrit) {
+      this.pushText(target.x, target.y - target.renderHeight - 14, `CRIT ${dmg}!`, "#ffd166", 1.12);
+    } else {
+      this.pushText(target.x + (Math.random() - 0.5) * 14, target.y - target.renderHeight - 4, `${dmg}`, "#ffffff", 0.9);
+    }
+    this.spawnHitSparks(target.x, target.y - target.renderHeight * 0.5, fx?.isCrit ? "#ffd166" : target.accentColor, fx?.isCrit ? 7 : 4);
   }
 
   private stepProjectiles(dt: number) {
@@ -911,19 +1172,66 @@ export class BattleEngine {
       p.x += p.vx * dt;
       p.y += p.vy * dt;
 
+      // Trail particles for Evolving Bow Power Tiers (Fire / Frost / Solar Missile)
+      if (p.kind === "fire_arrow" && Math.random() < 0.65) {
+        this.particles.push({
+          x: p.x,
+          y: p.y,
+          vx: -p.vx * 0.08 + (Math.random() - 0.5) * 20,
+          vy: -18 - Math.random() * 16,
+          size: 3.5,
+          color: "#ff7315",
+          life: 0.22,
+          maxLife: 0.22,
+          kind: "ember",
+        });
+      } else if (p.kind === "frost_arrow" && Math.random() < 0.55) {
+        this.particles.push({
+          x: p.x,
+          y: p.y,
+          vx: (Math.random() - 0.5) * 18,
+          vy: (Math.random() - 0.5) * 18,
+          size: 3.2,
+          color: "#2ee6c5",
+          life: 0.24,
+          maxLife: 0.24,
+          kind: "frost",
+        });
+      } else if (p.kind === "solar_missile") {
+        this.particles.push({
+          x: p.x,
+          y: p.y,
+          vx: -p.vx * 0.12,
+          vy: -p.vy * 0.12,
+          size: 5,
+          color: Math.random() < 0.5 ? "#ffd166" : "#ff4d2e",
+          life: 0.26,
+          maxLife: 0.26,
+          kind: "ember",
+        });
+      }
+
       let expired = false;
 
-      // Meteor ground impact
       if (p.kind === "meteor" && p.y >= GROUND_Y - 12) {
-        this.applyAoEDamage(p.side, p.x, GROUND_Y - 25, p.aoeRadius, p.damage, true, (p.side === "left" ? 1 : -1) * 230);
+        this.applyAoEDamage(
+          p.side,
+          p.x,
+          GROUND_Y - 25,
+          p.aoeRadius,
+          p.damage,
+          true,
+          (p.side === "left" ? 1 : -1) * 240,
+          { burnDps: 18, stun: p.stunDuration ?? 0.6 }
+        );
         this.spawnRing(p.x, GROUND_Y - 15, "#ff5722", p.aoeRadius);
         this.spawnHitSparks(p.x, GROUND_Y - 20, "#ffb703", 16);
+        this.addShake(10);
         this.recordNetEvent({ t: "aoe", x: p.x, y: GROUND_Y - 15, c: "#ff5722" });
         sfx.playExplosion();
         continue;
       }
 
-      // Entity hit test
       for (const e of this.entities) {
         if (e.side === p.side || e.hp <= 0 || p.hitIds.includes(e.uid)) continue;
         if (e.lane === "air" && !p.targetAir) continue;
@@ -931,11 +1239,27 @@ export class BattleEngine {
         const hitTop = e.y - e.renderHeight;
         if (Math.abs(p.x - e.x) <= hitW && p.y >= hitTop - 10 && p.y <= e.y + 10) {
           p.hitIds.push(e.uid);
+          if (p.fromCastleBow) {
+            this.getSide(p.side).arrowsLanded += 1;
+          }
+          const kbDir = Math.sign(p.vx) || (p.side === "left" ? 1 : -1);
+          const kb = kbDir * (p.knockbackForce ?? 75);
+          const fx = {
+            isCrit: p.kind === "solar_missile",
+            burnDps: p.burnDps,
+            slow: p.slowDuration,
+            stun: p.stunDuration,
+          };
           if (p.aoeRadius > 0) {
-            this.applyAoEDamage(p.side, p.x, p.y, p.aoeRadius, p.damage, p.targetAir, Math.sign(p.vx) * 90);
+            this.applyAoEDamage(p.side, p.x, p.y, p.aoeRadius, p.damage, p.targetAir, kb, fx);
             this.spawnRing(p.x, p.y, p.color, p.aoeRadius);
+            if (p.kind === "solar_missile") {
+              this.addShake(6.5);
+              this.recordNetEvent({ t: "aoe", x: p.x, y: p.y, c: "#ff5c28" });
+              sfx.playExplosion();
+            }
           } else {
-            this.applyEntityDamage(e, p.damage, p.side, Math.sign(p.vx) * 65);
+            this.applyEntityDamage(e, p.damage, p.side, kb, fx);
           }
           p.pierce -= 1;
           if (p.pierce <= 0) {
@@ -947,7 +1271,6 @@ export class BattleEngine {
 
       if (expired) continue;
 
-      // Enemy castle hit test for bow arrows
       const enemyFront = p.side === "left" ? RIGHT_CASTLE_X - CASTLE_FRONT_OFFSET : LEFT_CASTLE_X + CASTLE_FRONT_OFFSET;
       const hitCastle =
         (p.side === "left" && p.x >= enemyFront) || (p.side === "right" && p.x <= enemyFront);
@@ -956,16 +1279,25 @@ export class BattleEngine {
         const dmg = Math.max(1, Math.round(p.damage * (enemySide.castleShieldTimer > 0 ? 0.45 : 1)));
         enemySide.castleHp = Math.max(0, enemySide.castleHp - dmg);
         this.getSide(p.side).damageDealt += dmg;
+        if (p.fromCastleBow) this.getSide(p.side).arrowsLanded += 1;
         this.pushText(p.x, p.y - 12, `-${dmg}`, "#ffd166", 0.95);
-        this.spawnHitSparks(p.x, p.y, "#ffd166", 5);
+        this.spawnHitSparks(p.x, p.y, p.color, 5);
+        this.addShake(3);
         continue;
       }
 
-      // Ground stick/expire
       if (p.y >= GROUND_Y + 8 || p.x < 0 || p.x > WORLD_WIDTH) {
         if (p.aoeRadius > 0) {
-          this.applyAoEDamage(p.side, p.x, GROUND_Y - 12, p.aoeRadius, Math.round(p.damage * 0.75), false, 0);
+          this.applyAoEDamage(p.side, p.x, GROUND_Y - 12, p.aoeRadius, Math.round(p.damage * 0.75), false, 0, {
+            burnDps: p.burnDps,
+            slow: p.slowDuration,
+            stun: p.stunDuration,
+          });
           this.spawnRing(p.x, GROUND_Y - 8, p.color, p.aoeRadius);
+          if (p.kind === "solar_missile") {
+            this.addShake(5);
+            sfx.playExplosion();
+          }
         }
         continue;
       }
@@ -995,7 +1327,12 @@ export class BattleEngine {
   }
 
   private stepGuestVisuals(dt: number) {
-    // Smoothly interpolate entity positions toward latest Host snapshot
+    for (const st of [this.left, this.right]) {
+      if (st.activeEmote) {
+        st.activeEmote.timer -= dt;
+        if (st.activeEmote.timer <= 0) st.activeEmote = null;
+      }
+    }
     for (const e of this.entities) {
       e.animTime += dt;
       if (e.hitFlash > 0) e.hitFlash = Math.max(0, e.hitFlash - dt);
@@ -1017,13 +1354,13 @@ export class BattleEngine {
   // --- Effects Helpers ---
 
   private pushText(x: number, y: number, text: string, color: string, scale = 1) {
-    if (this.floatingTexts.length > 48) this.floatingTexts.shift();
+    if (this.floatingTexts.length > 52) this.floatingTexts.shift();
     this.floatingTexts.push({ x, y, vy: -42, text, color, life: 0.85, maxLife: 0.85, scale });
   }
 
   private spawnHitSparks(x: number, y: number, color: string, count: number) {
     for (let i = 0; i < count; i++) {
-      if (this.particles.length > 140) this.particles.shift();
+      if (this.particles.length > 160) this.particles.shift();
       const a = Math.random() * Math.PI * 2;
       const sp = 50 + Math.random() * 140;
       this.particles.push({
@@ -1076,7 +1413,7 @@ export class BattleEngine {
   }
 
   private recordNetEvent(ev: CompactBattleSnapshot["events"][number]) {
-    if (this.pendingNetEvents.length < 16) {
+    if (this.pendingNetEvents.length < 18) {
       this.pendingNetEvents.push(ev);
     }
   }
@@ -1093,22 +1430,29 @@ export class BattleEngine {
       ct: s.castleTier,
       cs: Number(s.castleShieldTimer.toFixed(1)),
       be: Math.round(s.bowEnergy),
+      bme: Math.round(s.bowMaxEnergy),
       ba: Number(s.bowAimAngle.toFixed(2)),
+      bt: s.bowTier,
+      ab: s.autoBowEnabled,
+      abc: s.autoBowCooling,
       mn: Math.round(s.mana),
       ml: s.manaLevel,
       mm: s.maxMana,
-      mr: s.manaRegen,
+      mr: Math.round(s.manaRegen * (this.suddenDeath ? 2 : 1)),
       uc: { ...s.unitCooldowns },
       sc: { ...s.skillCooldowns },
       hr: Number(s.heroRespawnCd.toFixed(1)),
       ha: s.heroAlive,
       hm: s.heroManualMode,
       hg: Number(s.hasteGlobalTimer.toFixed(1)),
+      em: s.activeEmote ? s.activeEmote.emote : null,
+      emt: s.activeEmote ? Number(s.activeEmote.timer.toFixed(1)) : 0,
     });
 
     return {
       tick: this.tick,
       time: Number(this.time.toFixed(2)),
+      suddenDeath: this.suddenDeath,
       winner: this.winner,
       left: packSide(this.left),
       right: packSide(this.right),
@@ -1131,6 +1475,7 @@ export class BattleEngine {
         rh: e.renderHeight,
         ac: e.accentColor,
         hb: e.hasteBuffTimer > 0 ? 1 : 0,
+        st: (e.burnTimer > 0 ? 1 : 0) | (e.slowTimer > 0 ? 2 : 0) | (e.stunTimer > 0 ? 4 : 0),
       })),
       projectiles: this.projectiles.map((p) => ({
         u: p.uid,
@@ -1149,6 +1494,7 @@ export class BattleEngine {
   applySnapshot(snap: CompactBattleSnapshot) {
     this.tick = snap.tick;
     this.time = snap.time;
+    this.suddenDeath = snap.suddenDeath;
     this.winner = snap.winner;
 
     const applySide = (dst: SideBattleState, src: CompactBattleSnapshot["left"]) => {
@@ -1157,7 +1503,11 @@ export class BattleEngine {
       dst.castleTier = src.ct;
       dst.castleShieldTimer = src.cs;
       dst.bowEnergy = src.be;
+      dst.bowMaxEnergy = src.bme;
       dst.bowAimAngle = src.ba;
+      dst.bowTier = src.bt;
+      dst.autoBowEnabled = src.ab;
+      dst.autoBowCooling = src.abc;
       dst.mana = src.mn;
       dst.manaLevel = src.ml;
       dst.maxMana = src.mm;
@@ -1168,6 +1518,7 @@ export class BattleEngine {
       dst.heroAlive = src.ha;
       dst.heroManualMode = src.hm;
       dst.hasteGlobalTimer = src.hg;
+      dst.activeEmote = src.em ? { emote: src.em, timer: src.emt } : null;
     };
 
     applySide(this.left, snap.left);
@@ -1187,7 +1538,9 @@ export class BattleEngine {
         existing.hitFlash = ce.hf;
         existing.heroSkillCd = ce.hs;
         existing.hasteBuffTimer = ce.hb > 0 ? 1 : 0;
-        // Snap if too far apart
+        existing.burnTimer = ce.st & 1 ? 1 : 0;
+        existing.slowTimer = ce.st & 2 ? 1 : 0;
+        existing.stunTimer = ce.st & 4 ? 1 : 0;
         if (Math.abs(existing.x - ce.x) > 150) {
           existing.x = ce.x;
           existing.y = ce.y;
@@ -1222,6 +1575,11 @@ export class BattleEngine {
           auraTimer: 0,
           healTimer: 0,
           hasteBuffTimer: ce.hb > 0 ? 1 : 0,
+          burnTimer: ce.st & 1 ? 1 : 0,
+          burnDps: 0,
+          burnTickAcc: 0,
+          slowTimer: ce.st & 2 ? 1 : 0,
+          stunTimer: ce.st & 4 ? 1 : 0,
           heroSkillCd: ce.hs,
           spriteKey: ce.sk,
           renderHeight: ce.rh,
@@ -1239,7 +1597,7 @@ export class BattleEngine {
       y: cp.y,
       vx: cp.vx,
       vy: cp.vy,
-      gravity: cp.k === "bow_arrow" || cp.k === "arrow" ? 420 : 0,
+      gravity: cp.k === "bow_arrow" || cp.k === "arrow" || cp.k === "fire_arrow" || cp.k === "frost_arrow" ? 420 : 0,
       damage: 0,
       aoeRadius: 0,
       targetAir: true,
@@ -1253,6 +1611,7 @@ export class BattleEngine {
       if (ev.t === "aoe") {
         this.spawnRing(ev.x, ev.y, ev.c || "#ff5722", 120);
         this.spawnHitSparks(ev.x, ev.y, ev.c || "#ffb703", 10);
+        this.addShake(7);
         sfx.playExplosion();
       } else if (ev.t === "bolt" && ev.tx !== undefined && ev.ty !== undefined) {
         this.spawnLightningBeam(ev.x, ev.y, ev.tx, ev.ty);
@@ -1265,6 +1624,12 @@ export class BattleEngine {
         sfx.playBowTwang();
       } else if (ev.t === "death") {
         this.spawnDeathParticles(ev.x, ev.y, ev.c || "#ffffff");
+      } else if (ev.t === "shake") {
+        this.addShake(3.5);
+      } else if (ev.t === "sudden_death") {
+        this.addShake(9);
+        this.pushText(ev.x, ev.y, "SOLAR OVERDRIVE! 2x MANA!", "#ff5c28", 1.45);
+        sfx.playWarDrum();
       }
     }
   }
@@ -1276,8 +1641,17 @@ export class BattleEngine {
       rightSpawned: this.right.unitsSpawned,
       leftKilled: this.left.unitsKilled,
       rightKilled: this.right.unitsKilled,
+      leftArrowsLanded: this.left.arrowsLanded,
+      rightArrowsLanded: this.right.arrowsLanded,
       leftDamage: Math.round(this.left.damageDealt),
       rightDamage: Math.round(this.right.damageDealt),
+      leftCastleHp: Math.round(this.left.castleHp),
+      leftCastleMaxHp: Math.round(this.left.castleMaxHp),
+      rightCastleHp: Math.round(this.right.castleHp),
+      rightCastleMaxHp: Math.round(this.right.castleMaxHp),
+      leftKillGold: this.left.killGoldEarned,
+      rightKillGold: this.right.killGoldEarned,
+      suddenDeathTriggered: this.suddenDeath,
     };
   }
 }

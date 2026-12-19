@@ -123,7 +123,7 @@ export default function HomePage() {
   };
 
   const handleBattleFinished = useCallback(
-    (result: { won: boolean; mode: GameMode; stageNumber?: number; stats: MatchSummaryStats }) => {
+    (result: { won: boolean; mode: GameMode; stageNumber?: number; killGold: number; stats: MatchSummaryStats }) => {
       let rewardGold = result.won ? 240 : 85;
       let rewardStones = result.won ? 3 : 1;
 
@@ -138,6 +138,8 @@ export default function HomePage() {
         rewardStones = result.won ? 4 : 1;
       }
 
+      const totalGold = rewardGold + (result.killGold || 0);
+
       setProgress((prev) => {
         const nextStage =
           result.won && result.mode === "campaign" && result.stageNumber
@@ -145,7 +147,7 @@ export default function HomePage() {
             : prev.highestStage;
         const updated: PlayerProgress = {
           ...prev,
-          gold: prev.gold + rewardGold,
+          gold: prev.gold + totalGold,
           stones: prev.stones + rewardStones,
           highestStage: nextStage,
         };
@@ -153,7 +155,7 @@ export default function HomePage() {
         return updated;
       });
 
-      return { rewardGold, rewardStones };
+      return { rewardGold: totalGold, rewardStones };
     },
     []
   );
@@ -233,7 +235,9 @@ export default function HomePage() {
           aiIntervalSec={battleCfg.aiIntervalSec}
           peerManager={peerRef.current ?? undefined}
           muted={progress.muted}
+          autoBowInitial={progress.autoBowEnabled}
           onToggleMute={() => updateProgress({ ...progress, muted: !progress.muted })}
+          onToggleAutoBowPersist={(enabled) => updateProgress({ ...progress, autoBowEnabled: enabled })}
           onBattleFinished={handleBattleFinished}
           onExit={() => {
             if (battleCfg.mode === "pvp_castle" || battleCfg.mode === "pvp_hero") {

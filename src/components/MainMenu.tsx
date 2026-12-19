@@ -19,6 +19,7 @@ import {
 import { ARENAS, CAMPAIGN_STAGES, HEROES } from "@/game/data";
 import { exportSaveCode, importSaveCode } from "@/game/storage";
 import { ArenaId, CampaignStage, PlayerProgress } from "@/game/types";
+import { FullscreenButton, IOSFullscreenTip } from "@/components/FullscreenControls";
 
 interface MainMenuProps {
   progress: PlayerProgress;
@@ -113,7 +114,8 @@ export function MainMenu({
           </div>
         </div>
 
-        <div className="flex items-center gap-2">
+        <div className="flex items-center gap-1.5">
+          <IOSFullscreenTip />
           {/* Arena Selector Pills */}
           <div className="hidden sm:flex items-center gap-1 rounded-xl border-2 border-[#111] bg-[#1b1612]/90 p-1">
             {(Object.keys(ARENAS) as ArenaId[]).map((aid) => (
@@ -149,6 +151,8 @@ export function MainMenu({
           >
             {progress.muted ? <VolumeX className="h-4 w-4 text-red-400" /> : <Volume2 className="h-4 w-4 text-[#f5b935]" />}
           </button>
+
+          <FullscreenButton />
         </div>
       </header>
 

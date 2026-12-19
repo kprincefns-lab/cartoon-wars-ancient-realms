@@ -1,13 +1,16 @@
 "use client";
 
 import { useState } from "react";
-import { ArrowLeft, Check, Sparkles, Shield, Swords, Crown, Zap, Lock } from "lucide-react";
+import { ArrowLeft, Check, Sparkles, Shield, Swords, Crown, Zap, Lock, Coins } from "lucide-react";
 import {
   computeCastleMetrics,
   computeHeroStats,
+  computeMiscMetrics,
   computeUnitStats,
+  getBowPowerTier,
   getCastleUpgradeCost,
   getHeroLevelUpCost,
+  getMiscUpgradeCost,
   getTechEvolutionCost,
   getUnitUpgradeGoldCost,
   HERO_ORDER,
@@ -26,7 +29,7 @@ interface UpgradeShopProps {
   onBack: () => void;
 }
 
-type ShopTab = "units" | "castle" | "heroes" | "skills";
+type ShopTab = "units" | "castle" | "misc" | "heroes" | "skills";
 
 export function UpgradeShop({ progress, onUpdateProgress, onBack }: UpgradeShopProps) {
   const [tab, setTab] = useState<ShopTab>("units");
@@ -107,12 +110,15 @@ export function UpgradeShop({ progress, onUpdateProgress, onBack }: UpgradeShopP
     progress.castle.hpLevel,
     progress.castle.bowDamageLevel,
     progress.castle.bowRangeLevel,
-    progress.castle.bowRateLevel
+    progress.castle.bowRateLevel,
+    progress.castle.maxEnergyLevel,
+    progress.castle.energyRegenLevel
   );
+  const bowTierInfo = getBowPowerTier(progress.castle.bowDamageLevel);
 
-  const upgradeCastleField = (field: keyof PlayerProgress["castle"]) => {
+  const upgradeCastleField = (field: keyof PlayerProgress["castle"], maxLv: number) => {
     const curLv = progress.castle[field];
-    if (curLv >= 15) return;
+    if (curLv >= maxLv) return;
     const cost = getCastleUpgradeCost(curLv);
     if (progress.gold < cost) return;
     sfx.playManaChime();
@@ -120,6 +126,22 @@ export function UpgradeShop({ progress, onUpdateProgress, onBack }: UpgradeShopP
       ...progress,
       gold: progress.gold - cost,
       castle: { ...progress.castle, [field]: curLv + 1 },
+    });
+  };
+
+  // --- Misc CW2 Utility Actions ---
+  const miscMetrics = computeMiscMetrics(progress.misc);
+
+  const upgradeMiscField = (field: keyof PlayerProgress["misc"]) => {
+    const curLv = progress.misc[field];
+    if (curLv >= 10) return;
+    const cost = getMiscUpgradeCost(curLv);
+    if (progress.gold < cost) return;
+    sfx.playManaChime();
+    onUpdateProgress({
+      ...progress,
+      gold: progress.gold - cost,
+      misc: { ...progress.misc, [field]: curLv + 1 },
     });
   };
 
@@ -196,7 +218,7 @@ export function UpgradeShop({ progress, onUpdateProgress, onBack }: UpgradeShopP
   return (
     <div className="flex h-full w-full flex-col bg-[#120e0b] text-[#f4ead5]">
       {/* Top Bar */}
-      <header className="flex shrink-0 items-center justify-between border-b-2 border-[#111] bg-[#1c1612] px-3 py-2">
+      <header className="flex shrink-0 items-center justify-between border-b-2 border-[#111] bg-[#1c1612] px-3 py-1.5">
         <div className="flex items-center gap-2">
           <button
             data-testid="btn-shop-back"
@@ -205,8 +227,8 @@ export function UpgradeShop({ progress, onUpdateProgress, onBack }: UpgradeShopP
           >
             <ArrowLeft className="h-3.5 w-3.5" /> BACK
           </button>
-          <h1 className="text-sm sm:text-base font-black uppercase tracking-wide text-[#f5b935]">
-            War Foundry &amp; Upgrades
+          <h1 className="hidden md:block text-sm font-black uppercase tracking-wide text-[#f5b935]">
+            War Foundry
           </h1>
         </div>
 
@@ -216,6 +238,7 @@ export function UpgradeShop({ progress, onUpdateProgress, onBack }: UpgradeShopP
             [
               ["units", "Units", Swords],
               ["castle", "Castle", Shield],
+              ["misc", "Economy", Coins],
               ["heroes", "Heroes", Crown],
               ["skills", "Skills", Zap],
             ] as const
@@ -224,16 +247,16 @@ export function UpgradeShop({ progress, onUpdateProgress, onBack }: UpgradeShopP
               key={key}
               data-testid={`tab-${key}`}
               onClick={() => setTab(key)}
-              className={`ink-btn flex items-center gap-1 rounded-lg px-2.5 py-1 text-[11px] font-black uppercase ${
+              className={`ink-btn flex items-center gap-1 rounded-lg px-2 py-1 text-[10px] sm:text-[11px] font-black uppercase ${
                 tab === key ? "bg-[#f5b935] text-[#111]" : "bg-[#29221c] text-[#e6dac3]"
               }`}
             >
-              <Icon className="h-3.5 w-3.5" /> {label}
+              <Icon className="h-3 w-3 sm:h-3.5 sm:w-3.5" /> {label}
             </button>
           ))}
         </div>
 
-        <div className="flex items-center gap-2.5 rounded-lg border-2 border-[#111] bg-[#120e0b] px-2.5 py-1 text-xs font-black">
+        <div className="flex items-center gap-2 rounded-lg border-2 border-[#111] bg-[#120e0b] px-2.5 py-1 text-xs font-black">
           <span className="text-[#ffd166]">🪙 {progress.gold.toLocaleString()}</span>
           <span className="text-[#3fe0a8]">💎 {progress.stones}</span>
         </div>
@@ -244,7 +267,6 @@ export function UpgradeShop({ progress, onUpdateProgress, onBack }: UpgradeShopP
         {/* UNITS TAB */}
         {tab === "units" && (
           <div className="grid h-full grid-cols-12 gap-3">
-            {/* Left Roster Grid */}
             <div className="no-scrollbar col-span-7 grid grid-cols-4 gap-2 overflow-y-auto pr-1 content-start">
               {UNIT_ORDER.map((id) => {
                 const def = UNITS[id];
@@ -274,7 +296,7 @@ export function UpgradeShop({ progress, onUpdateProgress, onBack }: UpgradeShopP
                     <img
                       src={`/assets/sprites/${def.spriteKey}.png`}
                       alt={def.names[0]}
-                      className="h-12 w-12 object-contain"
+                      className="h-11 w-11 object-contain"
                     />
                     <div className="mt-0.5 line-clamp-1 text-[10px] font-black leading-tight text-white">
                       {def.names[up.tech - 1]}
@@ -287,16 +309,15 @@ export function UpgradeShop({ progress, onUpdateProgress, onBack }: UpgradeShopP
               })}
             </div>
 
-            {/* Right Selected Unit Inspector */}
             <div className="ink-panel col-span-5 flex flex-col justify-between rounded-2xl bg-[#1e1813] p-3">
               <div>
                 <div className="flex items-start justify-between gap-2">
                   <div className="flex items-center gap-2.5">
-                    <div className="flex h-16 w-16 shrink-0 items-center justify-center rounded-xl border-2 border-[#111] bg-[#2c241d]">
+                    <div className="flex h-14 w-14 shrink-0 items-center justify-center rounded-xl border-2 border-[#111] bg-[#2c241d]">
                       <img
                         src={`/assets/sprites/${uDef.spriteKey}.png`}
                         alt={uDef.names[uProg.tech - 1]}
-                        className="h-14 w-14 object-contain"
+                        className="h-12 w-12 object-contain"
                       />
                     </div>
                     <div>
@@ -308,7 +329,7 @@ export function UpgradeShop({ progress, onUpdateProgress, onBack }: UpgradeShopP
                           {uDef.lane} • {uDef.role}
                         </span>
                       </div>
-                      <h2 className="mt-1 text-sm font-black text-white">
+                      <h2 className="mt-0.5 text-sm font-black text-white">
                         {uDef.names[uProg.tech - 1]}
                       </h2>
                       <div className="text-[11px] font-bold text-[#ffd166]">
@@ -318,8 +339,7 @@ export function UpgradeShop({ progress, onUpdateProgress, onBack }: UpgradeShopP
                   </div>
                 </div>
 
-                {/* Stats */}
-                <div className="mt-2.5 grid grid-cols-3 gap-1.5 rounded-xl border border-white/10 bg-[#14100d] p-2 text-center text-[10px]">
+                <div className="mt-2 grid grid-cols-3 gap-1.5 rounded-xl border border-white/10 bg-[#14100d] p-2 text-center text-[10px]">
                   <div>
                     <div className="text-white/55">HP</div>
                     <div className="font-black text-[#4ade80]">{uStats.maxHp}</div>
@@ -347,7 +367,6 @@ export function UpgradeShop({ progress, onUpdateProgress, onBack }: UpgradeShopP
                 </div>
               </div>
 
-              {/* Action Buttons */}
               <div className="mt-2 flex flex-col gap-1.5">
                 {!uProg.unlocked ? (
                   <button
@@ -401,57 +420,163 @@ export function UpgradeShop({ progress, onUpdateProgress, onBack }: UpgradeShopP
           </div>
         )}
 
-        {/* CASTLE TAB */}
+        {/* CASTLE & EVOLVING BOW TIERS TAB */}
         {tab === "castle" && (
-          <div className="grid h-full grid-cols-12 gap-3">
-            <div className="ink-panel col-span-5 flex flex-col items-center justify-center rounded-2xl bg-[#1e1813] p-4 text-center">
-              <span className="rounded-full bg-[#f5b935] px-2.5 py-0.5 text-[10px] font-black uppercase text-[#111]">
-                Citadel Tier {cMetrics.tier} / 3
-              </span>
+          <div className="grid h-full grid-cols-12 gap-2.5">
+            <div className="ink-panel col-span-4 flex flex-col items-center justify-between rounded-2xl bg-[#1e1813] p-3 text-center">
+              <div className="flex flex-wrap items-center justify-center gap-1">
+                <span className="rounded-full bg-[#f5b935] px-2 py-0.5 text-[9px] font-black uppercase text-[#111]">
+                  Citadel Tier {cMetrics.tier}/3
+                </span>
+                <span
+                  data-testid="bow-tier-badge"
+                  className="rounded-full px-2 py-0.5 text-[9px] font-black uppercase text-[#111]"
+                  style={{ backgroundColor: bowTierInfo.color }}
+                >
+                  🏹 {bowTierInfo.name}
+                </span>
+              </div>
               <img
                 src={`/assets/sprites/castle_t${cMetrics.tier}.png`}
                 alt="Castle Preview"
-                className="my-2 h-36 w-auto object-contain drop-shadow-[0_6px_8px_rgba(0,0,0,0.8)]"
+                className="my-1 h-28 w-auto object-contain drop-shadow-[0_6px_8px_rgba(0,0,0,0.8)]"
               />
-              <div className="text-sm font-black text-white">
-                {cMetrics.tier === 1
-                  ? "Timber Palisade Fort"
-                  : cMetrics.tier === 2
-                  ? "Obsidian Stone Bastion"
-                  : "Gilded Sun-Pyramid Citadel"}
+              <div className="w-full rounded-xl border border-white/10 bg-[#14100d] p-2 text-left">
+                <div className="text-[9px] font-black uppercase text-[#f5b935]">
+                  Bow Power Evolution Path
+                </div>
+                <div className="mt-1 grid grid-cols-3 gap-1 text-[8px] font-black">
+                  {(
+                    [
+                      ["Lv.1", "Single", 1],
+                      ["Lv.3", "Double", 3],
+                      ["Lv.6", "Triple", 6],
+                      ["Lv.9", "🔥 Fire", 9],
+                      ["Lv.12", "❄️ Frost", 12],
+                      ["Lv.15", "🚀 Missile", 15],
+                    ] as const
+                  ).map(([lvTag, lbl, req]) => (
+                    <div
+                      key={lvTag}
+                      className={`rounded px-1 py-0.5 text-center ${
+                        progress.castle.bowDamageLevel >= req
+                          ? "bg-[#f5b935] text-[#111]"
+                          : "bg-white/5 text-white/45"
+                      }`}
+                    >
+                      {lvTag} {lbl}
+                    </div>
+                  ))}
+                </div>
               </div>
-              <p className="mt-0.5 text-[11px] text-[#e6dac3]/70">
-                Upgrade Castle HP to Lv.4 (Tier 2) and Lv.8 (Tier 3) to evolve fortress architecture!
-              </p>
             </div>
 
-            <div className="col-span-7 grid grid-cols-2 gap-2.5">
+            <div className="no-scrollbar col-span-8 grid grid-cols-3 gap-2 overflow-y-auto content-start">
               {(
                 [
-                  ["hpLevel", "Fortress HP", `${cMetrics.maxHp} HP`, "Fortifies walls & unlocks Castle Tiers"],
-                  ["bowDamageLevel", "Obsidian Bow Power", `${cMetrics.bowDamage} DMG`, "Lv.6+ arrows splash on impact"],
-                  ["bowRangeLevel", "Turret Launch Range", `${cMetrics.bowRangeSpeed} vel`, "Extends manual arrow reach across arena"],
-                  ["bowRateLevel", "Fire Rate & Volley", `${cMetrics.bowMultiShot}x Arrow`, "Lv.4 fires 2x arrows; Lv.8 fires 3x volley!"],
+                  ["hpLevel", "Fortress HP", `${cMetrics.maxHp} HP`, "Fortifies walls & Castle Tiers", 15],
+                  ["bowDamageLevel", "Bow Power", `${cMetrics.bowDamage} DMG`, bowTierInfo.description, 20],
+                  ["bowRangeLevel", "Turret Range", `${cMetrics.bowRangeSpeed} vel`, "Extends ballistic reach across map", 15],
+                  ["bowRateLevel", "Fire Rate", `${(1 / cMetrics.bowFireDelay).toFixed(1)}/s`, "Faster turret draw & Auto-Bow cadence", 15],
+                  ["maxEnergyLevel", "Max Energy", `${cMetrics.bowMaxEnergy} EN`, "Larger yellow Castle Energy pool", 15],
+                  ["energyRegenLevel", "Energy Regen", `+${cMetrics.bowEnergyRegen.toFixed(0)}/s`, "Faster recharge between volleys", 15],
                 ] as const
-              ).map(([field, title, val, desc]) => {
+              ).map(([field, title, val, desc, maxLv]) => {
                 const lv = progress.castle[field];
                 const cost = getCastleUpgradeCost(lv);
                 return (
-                  <div key={field} className="ink-panel flex flex-col justify-between rounded-xl bg-[#1e1813] p-3">
+                  <div key={field} className="ink-panel flex flex-col justify-between rounded-xl bg-[#1e1813] p-2.5">
                     <div>
                       <div className="flex items-center justify-between">
-                        <span className="text-xs font-black text-[#f5b935]">{title}</span>
-                        <span className="rounded bg-white/10 px-1.5 py-0.5 text-[10px] font-black">Lv.{lv}</span>
+                        <span className="text-[11px] font-black text-[#f5b935]">{title}</span>
+                        <span className="rounded bg-white/10 px-1.5 py-0.5 text-[9px] font-black">
+                          Lv.{lv}/{maxLv}
+                        </span>
                       </div>
-                      <div className="mt-1 text-lg font-black text-white">{val}</div>
-                      <p className="text-[10px] text-[#e6dac3]/70">{desc}</p>
+                      <div className="mt-1 text-base font-black text-white">{val}</div>
+                      <p className="mt-0.5 line-clamp-2 text-[9px] leading-tight text-[#e6dac3]/70">{desc}</p>
                     </div>
                     <button
-                      onClick={() => upgradeCastleField(field)}
-                      disabled={lv >= 15 || progress.gold < cost}
-                      className="ink-btn mt-2 w-full rounded-lg bg-[#2563eb] py-1.5 text-xs font-black text-white disabled:opacity-40"
+                      data-testid={`btn-castle-${field}`}
+                      onClick={() => upgradeCastleField(field, maxLv)}
+                      disabled={lv >= maxLv || progress.gold < cost}
+                      className="ink-btn mt-2 w-full rounded-lg bg-[#2563eb] py-1.5 text-[10px] font-black text-white disabled:opacity-40"
                     >
-                      {lv >= 15 ? "MAXED" : `UPGRADE (🪙 ${cost})`}
+                      {lv >= maxLv ? "MAXED" : `UPGRADE (🪙 ${cost})`}
+                    </button>
+                  </div>
+                );
+              })}
+            </div>
+          </div>
+        )}
+
+        {/* MISC / ECONOMY TAB (Classic CW2 Utility Upgrades) */}
+        {tab === "misc" && (
+          <div className="flex h-full flex-col justify-between">
+            <div className="mb-2 flex items-center justify-between text-xs text-[#e6dac3]/85">
+              <span>
+                Classic <strong className="text-[#f5b935]">Cartoon Wars 2</strong> economy &amp; cooldown upgrades apply permanently across Campaign, Hero Raid, and Bring-Your-Army PvP.
+              </span>
+            </div>
+            <div className="grid flex-1 grid-cols-2 sm:grid-cols-4 gap-2.5">
+              {(
+                [
+                  [
+                    "unitCooldownLevel",
+                    "Unit Cool-Time",
+                    `-${Math.round((1 - miscMetrics.unitCooldownMult) * 100)}% CD`,
+                    "Shortens spawn card cooldowns so you can push harder late-game.",
+                    "⏱️",
+                  ],
+                  [
+                    "goldBonusLevel",
+                    "Gold Drop Bonus",
+                    `+${Math.round((miscMetrics.goldBonusMult - 1) * 100)}% Gold`,
+                    "Increases Gold earned from every enemy warrior defeated in battle.",
+                    "🪙",
+                  ],
+                  [
+                    "baseMaxManaLevel",
+                    "Base Max Mana",
+                    `+${miscMetrics.baseMaxManaBonus} Mana`,
+                    "Expands your starting and boosted Mana capacity across all Lv.1–6 tiers.",
+                    "💧",
+                  ],
+                  [
+                    "baseManaRegenLevel",
+                    "Base Mana Regen",
+                    `+${miscMetrics.baseManaRegenBonus}/s`,
+                    "Boosts your starting Mana regeneration before Mana Booster upgrades.",
+                    "⚡",
+                  ],
+                ] as const
+              ).map(([field, title, val, desc, emoji]) => {
+                const lv = progress.misc[field];
+                const cost = getMiscUpgradeCost(lv);
+                return (
+                  <div
+                    key={field}
+                    className="ink-panel flex flex-col justify-between rounded-2xl bg-[#1e1813] p-3"
+                  >
+                    <div>
+                      <div className="flex items-center justify-between">
+                        <span className="text-xl">{emoji}</span>
+                        <span className="rounded bg-white/10 px-1.5 py-0.5 text-[10px] font-black text-[#f5b935]">
+                          Lv.{lv}/10
+                        </span>
+                      </div>
+                      <h3 className="mt-1.5 text-xs font-black uppercase text-white">{title}</h3>
+                      <div className="mt-0.5 text-lg font-black text-[#3fe0a8]">{val}</div>
+                      <p className="mt-1 text-[10px] leading-snug text-[#e6dac3]/75">{desc}</p>
+                    </div>
+                    <button
+                      data-testid={`btn-misc-${field}`}
+                      onClick={() => upgradeMiscField(field)}
+                      disabled={lv >= 10 || progress.gold < cost}
+                      className="ink-btn mt-2 w-full rounded-xl bg-[#2563eb] py-1.5 text-xs font-black text-white disabled:opacity-40"
+                    >
+                      {lv >= 10 ? "MAXED" : `UPGRADE (🪙 ${cost})`}
                     </button>
                   </div>
                 );
@@ -480,7 +605,7 @@ export function UpgradeShop({ progress, onUpdateProgress, onBack }: UpgradeShopP
                     <img
                       src={`/assets/sprites/${hd.spriteKey}.png`}
                       alt={hd.name}
-                      className="h-12 w-12 shrink-0 object-contain"
+                      className="h-11 w-11 shrink-0 object-contain"
                     />
                     <div className="min-w-0 flex-1">
                       <div className="flex items-center gap-1.5">
@@ -506,7 +631,7 @@ export function UpgradeShop({ progress, onUpdateProgress, onBack }: UpgradeShopP
                   <img
                     src={`/assets/sprites/${hDef.spriteKey}.png`}
                     alt={hDef.name}
-                    className="h-16 w-16 rounded-xl border-2 border-[#111] bg-[#2a221b] p-1 object-contain"
+                    className="h-14 w-14 rounded-xl border-2 border-[#111] bg-[#2a221b] p-1 object-contain"
                   />
                   <div>
                     <h2 className="text-sm font-black text-white">{hDef.name}</h2>
@@ -529,9 +654,8 @@ export function UpgradeShop({ progress, onUpdateProgress, onBack }: UpgradeShopP
                 )}
               </div>
 
-              {/* Stat Allocation Grid */}
-              <div className="my-2 rounded-xl border border-white/10 bg-[#14100d] p-2.5">
-                <div className="mb-1.5 flex items-center justify-between text-[11px]">
+              <div className="my-1.5 rounded-xl border border-white/10 bg-[#14100d] p-2">
+                <div className="mb-1 flex items-center justify-between text-[11px]">
                   <span className="font-black uppercase text-[#f5b935]">Hero Stat Distribution</span>
                   <span className="font-black text-[#3fe0a8]">
                     Unspent Points: {hProg.unspentPoints}

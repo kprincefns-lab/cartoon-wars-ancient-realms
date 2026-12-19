@@ -100,11 +100,21 @@ function mergeWithDefaults(partial: Partial<PlayerProgress>): PlayerProgress {
   return {
     ...base,
     ...partial,
+    version: 2,
+    autoBowEnabled: typeof partial.autoBowEnabled === "boolean" ? partial.autoBowEnabled : base.autoBowEnabled,
     castle: {
       hpLevel: Math.max(1, Math.min(15, Number(partial.castle?.hpLevel) || 1)),
-      bowDamageLevel: Math.max(1, Math.min(15, Number(partial.castle?.bowDamageLevel) || 1)),
+      bowDamageLevel: Math.max(1, Math.min(20, Number(partial.castle?.bowDamageLevel) || 1)),
       bowRangeLevel: Math.max(1, Math.min(15, Number(partial.castle?.bowRangeLevel) || 1)),
       bowRateLevel: Math.max(1, Math.min(15, Number(partial.castle?.bowRateLevel) || 1)),
+      maxEnergyLevel: Math.max(1, Math.min(15, Number(partial.castle?.maxEnergyLevel) || 1)),
+      energyRegenLevel: Math.max(1, Math.min(15, Number(partial.castle?.energyRegenLevel) || 1)),
+    },
+    misc: {
+      unitCooldownLevel: Math.max(1, Math.min(10, Number(partial.misc?.unitCooldownLevel) || 1)),
+      goldBonusLevel: Math.max(1, Math.min(10, Number(partial.misc?.goldBonusLevel) || 1)),
+      baseMaxManaLevel: Math.max(1, Math.min(10, Number(partial.misc?.baseMaxManaLevel) || 1)),
+      baseManaRegenLevel: Math.max(1, Math.min(10, Number(partial.misc?.baseManaRegenLevel) || 1)),
     },
     units,
     heroes,
