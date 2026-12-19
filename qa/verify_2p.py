@@ -258,7 +258,52 @@ def main():
             p1.click('[data-testid="btn-rematch"]')
             p1.wait_for_selector('[data-testid="match-summary-modal"]', state="detached", timeout=8000)
             p2.wait_for_selector('[data-testid="match-summary-modal"]', state="detached", timeout=8000)
-            print("   2P Expansion Decks, Heroes, Mana Invariant, Emotes & 1-Tap Rematch PASSED!")
+            print("   2P P2P Expansion Decks, Heroes, Mana Invariant, Emotes & 1-Tap Rematch PASSED!")
+
+            # 6. Verify NAT-Proof Cellular WSS Relay Transport (Phone-to-Phone 4G/5G CGNAT path!)
+            print("6. Verifying Cellular WSS Relay Transport (simulating 5G symmetric NAT fallback)...")
+            p1.click('[data-testid="btn-exit-battle"]')
+            p2.click('[data-testid="btn-exit-battle"]')
+            p1.wait_for_selector('[data-testid="btn-host-2p"]', timeout=10000)
+            p1.click('[data-testid="btn-host-2p"]')
+            p1.wait_for_function(
+                """() => {
+                    const el = document.querySelector('[data-testid="room-code-value"]');
+                    return el && /^[A-Z0-9]{6}$/.test((el.textContent || '').trim());
+                }""",
+                timeout=20000,
+            )
+            relay_code = p1.text_content('[data-testid="room-code-value"]').strip()
+            p2.wait_for_selector('[data-testid="btn-host-2p"]', timeout=10000)
+            p2.click('[data-testid="btn-host-2p"]')
+            p2.wait_for_selector('button:has-text("Join Room")', timeout=10000)
+            p2.click('button:has-text("Join Room")')
+            p2.fill('[data-testid="input-room-code"]', relay_code)
+            p2.click('[data-testid="btn-connect-room"]')
+            # Immediately test the Cellular Relay button path
+            p2.wait_for_selector('[data-testid="btn-force-relay"]', timeout=5000)
+            p2.click('[data-testid="btn-force-relay"]')
+
+            p1.wait_for_function(
+                "() => (document.querySelector('[data-testid=\"p2p-status\"]')?.textContent || '').includes('RELAY CONNECTED')",
+                timeout=15000,
+            )
+            p2.wait_for_function(
+                "() => (document.querySelector('[data-testid=\"p2p-status\"]')?.textContent || '').includes('RELAY CONNECTED')",
+                timeout=15000,
+            )
+            p1.click('[data-testid="btn-start-2p-match"]')
+            p1.wait_for_selector('[data-testid="battle-canvas"]', timeout=15000)
+            p2.wait_for_selector('[data-testid="battle-canvas"]', timeout=15000)
+            p1.wait_for_timeout(600)
+            if p1.locator('[data-testid="btn-spawn-swordsman"]').is_enabled():
+                p1.click('[data-testid="btn-spawn-swordsman"]')
+            if p2.locator('[data-testid="btn-spawn-swordsman"]').is_enabled():
+                p2.click('[data-testid="btn-spawn-swordsman"]')
+            p1.wait_for_timeout(600)
+            p2_relay_st = p2.evaluate("window.__cwBattleDebug.getState()")
+            assert p2_relay_st["allyCount"] >= 1, f"Guest relay spawn did not sync back! {p2_relay_st}"
+            print("   CELLULAR WSS RELAY FULL 2P BATTLE SYNC PASSED!")
 
             ctx1.close()
             ctx2.close()

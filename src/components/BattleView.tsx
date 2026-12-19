@@ -442,10 +442,11 @@ export function BattleView({
         }
       }
 
-      // Host broadcasts compact snapshot at 25 Hz
+      // Host broadcasts compact snapshot at 25 Hz over P2P or 14 Hz over Cellular WSS Relay
       if (isHost && peerManager?.isConnected()) {
         netSyncTimer += rawDt;
-        if (netSyncTimer >= 0.04) {
+        const syncInterval = peerManager.getTransport() === "relay" ? 0.072 : 0.04;
+        if (netSyncTimer >= syncInterval) {
           netSyncTimer = 0;
           peerManager.sendToGuest({
             type: "STATE_SNAPSHOT",

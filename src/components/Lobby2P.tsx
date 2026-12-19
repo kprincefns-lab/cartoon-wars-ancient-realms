@@ -5,7 +5,7 @@ import { QRCodeSVG } from "qrcode.react";
 import { ArrowLeft, Copy, Check, Wifi, Swords, Scale, Flame, Users, Loader2, RefreshCw } from "lucide-react";
 import { ARENAS, buildLoadout } from "@/game/data";
 import { ArenaId, FairnessMode, HostMessage, PlayerLoadout, PlayerProgress } from "@/game/types";
-import { PeerConnectionStatus, WebRTCPeerManager } from "@/net/peerManager";
+import { PeerConnectionStatus, TransportKind, WebRTCPeerManager } from "@/net/peerManager";
 import { FullscreenButton, IOSFullscreenTip } from "@/components/FullscreenControls";
 
 interface Lobby2PProps {
@@ -48,6 +48,7 @@ export function Lobby2P({
   const [lobbySynced, setLobbySynced] = useState(false);
   const [copiedUrl, setCopiedUrl] = useState(false);
   const [rtt, setRtt] = useState<number | null>(null);
+  const [transport, setTransport] = useState<TransportKind>("none");
 
   const joinUrl =
     typeof window !== "undefined" && roomCode
@@ -78,9 +79,10 @@ export function Lobby2P({
     };
 
     peerManager.setEvents({
-      onStatusChange: (st, detail) => {
+      onStatusChange: (st, detail, tr) => {
         setStatus(st);
         if (detail) setStatusDetail(detail);
+        if (tr) setTransport(tr);
         if (st === "connected") {
           if (peerManager.getRole() === "guest") {
             peerManager.sendToHost({
@@ -206,7 +208,7 @@ export function Lobby2P({
     } catch {}
   };
 
-  const handleJoinManual = async () => {
+  const handleJoinManual = async (forceRelay = false) => {
     let raw = joinInput.trim();
     const match = raw.match(/[?&]join=([A-Za-z0-9]+)/i);
     if (match) raw = match[1];
@@ -216,7 +218,7 @@ export function Lobby2P({
     setRole("guest");
     setRoomCode(clean);
     try {
-      await peerManager.joinRoom(clean);
+      await peerManager.joinRoom(clean, { forceRelay });
     } catch {}
   };
 
@@ -336,7 +338,11 @@ export function Lobby2P({
             }`}
           >
             {status === "connected" ? <Wifi className="h-3.5 w-3.5" /> : <Loader2 className="h-3.5 w-3.5 animate-spin" />}
-            <span>{status === "connected" ? `CONNECTED${rtt ? ` (${rtt}ms)` : ""}` : status.toUpperCase()}</span>
+            <span>
+              {status === "connected"
+                ? `${transport === "relay" ? "RELAY" : "P2P"} CONNECTED${rtt ? ` (${rtt}ms)` : ""}`
+                : status.toUpperCase()}
+            </span>
           </div>
           <FullscreenButton />
         </div>
@@ -415,21 +421,30 @@ export function Lobby2P({
                 />
                 <button
                   data-testid="btn-connect-room"
-                  onClick={handleJoinManual}
+                  onClick={() => handleJoinManual(false)}
                   className="ink-btn rounded-xl bg-[#1ea87c] px-4 py-2 text-xs font-black text-[#111]"
                 >
                   JOIN
                 </button>
               </div>
               <p className="text-xs text-[#e6dac3]/80 leading-snug">{statusDetail}</p>
-              {(status === "error" || status === "disconnected") && (joinInput || roomCode) && (
-                <button
-                  data-testid="btn-retry-join"
-                  onClick={() => handleJoinManual()}
-                  className="ink-btn flex items-center gap-1.5 rounded-xl bg-[#f5b935] px-4 py-2 text-xs font-black uppercase text-[#111]"
-                >
-                  <RefreshCw className="h-3.5 w-3.5" /> RETRY CONNECTION
-                </button>
+              {(status === "error" || status === "disconnected" || status === "connecting") && (joinInput || roomCode) && (
+                <div className="flex items-center gap-2">
+                  <button
+                    data-testid="btn-retry-join"
+                    onClick={() => handleJoinManual(false)}
+                    className="ink-btn flex items-center gap-1 rounded-xl bg-[#f5b935] px-3 py-1.5 text-[10px] font-black uppercase text-[#111]"
+                  >
+                    <RefreshCw className="h-3 w-3" /> RETRY
+                  </button>
+                  <button
+                    data-testid="btn-force-relay"
+                    onClick={() => handleJoinManual(true)}
+                    className="ink-btn flex items-center gap-1 rounded-xl bg-[#2563eb] px-3 py-1.5 text-[10px] font-black uppercase text-white"
+                  >
+                    <Wifi className="h-3 w-3" /> CELLULAR RELAY
+                  </button>
+                </div>
               )}
             </div>
           )}
