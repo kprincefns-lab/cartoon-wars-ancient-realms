@@ -166,6 +166,61 @@ def synth_djembe(pitch_hz=135.0, dur=0.28, slap=False):
     return soft_limit(body + skin, 1.3)
 
 
+def synth_dunun_bass(pitch_hz=58.0, dur=0.48):
+    """Deep resonant West African Dunun (dundun) double-headed bass drum + subtle iron bell."""
+    n = int(SR * dur)
+    t = np.arange(n) / SR
+    f_t = pitch_hz * (1.0 + 0.65 * np.exp(-t / 0.028))
+    phase = 2.0 * np.pi * np.cumsum(f_t) / SR
+    body = np.sin(phase) * np.exp(-t / 0.25) + 0.32 * np.sin(phase * 1.92) * np.exp(-t / 0.09)
+    stick = butter_filter(RNG.standard_normal(n), (350, 1800), "band", 2) * np.exp(-t / 0.012) * 0.45
+    return soft_limit(body + stick, 1.35)
+
+
+def synth_talking_drum(start_hz=155.0, end_hz=245.0, dur=0.26):
+    """Pitch-bent West African Talking Drum (Dundun/Tama) expressive fill."""
+    n = int(SR * dur)
+    t = np.arange(n) / SR
+    bend = start_hz + (end_hz - start_hz) * (1.0 - np.exp(-t / 0.075))
+    phase = 2.0 * np.pi * np.cumsum(bend) / SR
+    tone = (np.sin(phase) + 0.38 * np.sin(2.0 * phase) + 0.14 * np.sin(3.0 * phase)) * np.exp(-t / 0.14)
+    hit = butter_filter(RNG.standard_normal(n), (600, 2600), "band", 2) * np.exp(-t / 0.01) * 0.35
+    return soft_limit(tone + hit, 1.25)
+
+
+def synth_teponaztli(freq_hz=310.0, dur=0.22):
+    """Hollow wooden Aztec Teponaztli two-tone carved slit-drum."""
+    n = int(SR * dur)
+    t = np.arange(n) / SR
+    wood = (
+        1.0 * np.sin(2 * np.pi * freq_hz * t) * np.exp(-t / 0.085)
+        + 0.42 * np.sin(2 * np.pi * freq_hz * 2.42 * t) * np.exp(-t / 0.028)
+        + 0.18 * np.sin(2 * np.pi * freq_hz * 4.1 * t) * np.exp(-t / 0.014)
+    )
+    mallet = butter_filter(RNG.standard_normal(n), (700, 2900), "band", 2) * np.exp(-t / 0.006) * 0.32
+    return soft_limit((wood + mallet) * np.clip(t / 0.002, 0, 1), 1.2)
+
+
+def synth_conch_shell(freq_hz=110.0, dur=1.25):
+    """Deep ceremonial Aztec Conch Shell (Atecocolli) swell on phrase transitions."""
+    n = int(SR * dur)
+    t = np.arange(n) / SR
+    vib = 1.0 + 0.014 * np.sin(2 * np.pi * 4.6 * t) * np.clip(t / 0.25, 0, 1)
+    glide = 1.0 - 0.12 * np.exp(-t / 0.14)
+    ph = 2 * np.pi * np.cumsum(freq_hz * glide * vib) / SR
+    sig = (
+        1.0 * np.sin(ph)
+        + 0.68 * np.sin(2 * ph)
+        + 0.42 * np.sin(3 * ph)
+        + 0.22 * np.sin(4 * ph)
+        + 0.12 * np.sin(5 * ph)
+    )
+    sig = butter_filter(sig, 1450, "low", 2)
+    breath = butter_filter(RNG.standard_normal(n), (260, 1400), "band", 2) * 0.22
+    env = np.clip(t / 0.22, 0, 1) * np.clip((dur - t) / 0.28, 0, 1)
+    return soft_limit((sig + breath) * env, 1.25)
+
+
 def synth_huehuetl_bass(pitch_hz=68.0, dur=0.45):
     """Deep Aztec standing war drum."""
     n = int(SR * dur)
@@ -486,16 +541,15 @@ def generate_all_music():
     print("Generating 5 Seamless Music & Triumph Stinger Tracks...")
 
     # -------------------------------------------------------------------------
-    # 1. bgm_lobby_map.mp3 (105 BPM, 8 bars = 18.285s, seamless circular wrap!)
+    # 1. bgm_lobby_map.mp3 (106 BPM, 8 bars = 18.11s, Warm Balafon + 6/8 Djembe + Aztec Clay Flute)
     # -------------------------------------------------------------------------
-    bpm = 105.0
-    step_s = 60.0 / bpm / 4.0  # 16th note
+    bpm = 106.0
+    step_s = 60.0 / bpm / 4.0  # 16th grid with 3-against-4 polyrhythmic African accents!
     total_steps = 8 * 16
     n_samples = int(round(total_steps * step_s * SR))
     buf = np.zeros((n_samples, 2), dtype=np.float64)
 
-    # Chord roots (D minor Dorian adventure: Dm -> C -> Bb -> A7)
-    roots = [50, 50, 48, 48, 46, 46, 45, 45]
+    roots = [50, 50, 48, 48, 46, 46, 45, 45]  # D Dorian / Pentatonic ceremonial progression
     balafon_melody = [
         62, 0, 65, 69, 0, 74, 72, 69, 65, 0, 62, 65, 69, 0, 67, 0,
         62, 0, 65, 69, 72, 0, 74, 0, 77, 74, 72, 69, 65, 0, 67, 69,
@@ -507,10 +561,10 @@ def generate_all_music():
         69, 0, 67, 64, 62, 0, 64, 0, 65, 64, 62, 61, 62, 0, 0, 0,
     ]
     flute_calls = {
-        8: (74, 0.7), 12: (77, 0.55), 14: (76, 0.45),
-        40: (72, 0.7), 44: (74, 0.6),
-        72: (70, 0.75), 76: (74, 0.65),
-        104: (76, 0.65), 108: (79, 0.55), 112: (77, 0.8),
+        4: (74, 0.78), 12: (77, 0.62), 18: (76, 0.58),
+        36: (72, 0.8), 44: (74, 0.68), 52: (79, 0.55),
+        68: (70, 0.82), 76: (74, 0.68), 86: (72, 0.52),
+        100: (76, 0.72), 108: (79, 0.65), 114: (77, 0.85),
     }
 
     for st in range(total_steps):
@@ -519,36 +573,44 @@ def generate_all_music():
         beat_sub = st % 16
         root = roots[bar]
 
-        # Warm hand drums (djembe & talking drum groove)
+        # Dunun warm bass + interlocking West African Djembe polyrhythm
         if beat_sub in (0, 6, 10):
-            place_mix_loop(buf, synth_huehuetl_bass(midi_to_hz(root - 12), 0.34), idx, 0.42, pan=-0.12)
-        if beat_sub in (4, 12, 14):
-            place_mix_loop(buf, synth_djembe(175 if beat_sub == 14 else 145, 0.2, slap=(beat_sub == 12)), idx, 0.32, pan=0.22)
+            place_mix_loop(buf, synth_dunun_bass(midi_to_hz(root - 12), 0.38), idx, 0.44, pan=-0.14)
+        if beat_sub in (3, 7, 12, 14):
+            place_mix_loop(buf, synth_djembe(180 if beat_sub in (7, 14) else 148, 0.2, slap=(beat_sub == 12)), idx, 0.34, pan=0.26)
+        # Talking drum pitch-bent fills at end of every 2nd bar
+        if bar % 2 == 1 and beat_sub == 13:
+            place_mix_loop(buf, synth_talking_drum(150, 235, 0.24), idx, 0.36, pan=-0.28)
+        if bar % 2 == 1 and beat_sub == 15:
+            place_mix_loop(buf, synth_talking_drum(225, 165, 0.22), idx, 0.32, pan=0.22)
+        # Hollow wooden Aztec Teponaztli slit-drum two-tone pulse
+        if beat_sub in (2, 10):
+            place_mix_loop(buf, synth_teponaztli(293.66 if beat_sub == 2 else 349.23, 0.2), idx, 0.26, pan=-0.34)
+        # Ayacachtli rattle shaker
         if beat_sub % 2 == 0:
-            place_mix_loop(buf, synth_shaker(0.055), idx, 0.16 if beat_sub % 4 == 0 else 0.1, pan=-0.35 if beat_sub % 4 == 0 else 0.35)
+            place_mix_loop(buf, synth_shaker(0.055), idx, 0.17 if beat_sub % 4 == 0 else 0.11, pan=-0.38 if beat_sub % 4 == 0 else 0.38)
 
-        # Warm bass pulse
-        if beat_sub in (0, 8):
-            place_mix_loop(buf, synth_bass_pulse(midi_to_hz(root - 12), 0.45), idx, 0.35, pan=0.0)
-
-        # Balafon melody + subtle harmonic third
+        # Warm Balafon melody + fifth resonance
         m = balafon_melody[st]
         if m > 0:
-            place_mix_loop(buf, synth_balafon(midi_to_hz(m), 0.38), idx, 0.34, pan=-0.24 if st % 2 == 0 else 0.24)
+            place_mix_loop(buf, synth_balafon(midi_to_hz(m), 0.4), idx, 0.36, pan=-0.22 if st % 2 == 0 else 0.22)
 
-        # Clay flute atmospheric calls
+        # Haunting breathy Aztec Clay Flute / Ocarina motifs
         if st in flute_calls:
             fm, fdur = flute_calls[st]
-            place_mix_loop(buf, synth_clay_flute(midi_to_hz(fm), fdur), idx, 0.26, pan=0.18)
+            place_mix_loop(buf, synth_clay_flute(midi_to_hz(fm), fdur), idx, 0.34, pan=0.16)
 
-    # Stereo subtle room polish (circular-safe because place_mix_loop already wrapped tails)
-    buf[:, 0] = simple_reverb(buf[:, 0], 0.3, 0.16)
-    buf[:, 1] = simple_reverb(buf[:, 1], 0.32, 0.16)
+        # Subtle ceremonial Conch Shell swell on Bar 1 and Bar 5 phrase boundaries
+        if st in (0, 64):
+            place_mix_loop(buf, synth_conch_shell(midi_to_hz(root - 12) * 2.0, 1.35), idx, 0.22, pan=0.0)
+
+    buf[:, 0] = simple_reverb(buf[:, 0], 0.32, 0.18)
+    buf[:, 1] = simple_reverb(buf[:, 1], 0.34, 0.18)
     buf = normalize_lufs_approx(buf, -14.0)
     total_bytes += export_mp3(MUSIC_DIR / "bgm_lobby_map.mp3", buf, 112)
 
     # -------------------------------------------------------------------------
-    # 2. bgm_battle_standard.mp3 (128 BPM, 8 bars = 15.000s, energetic tribal battle!)
+    # 2. bgm_battle_standard.mp3 (128 BPM, 8 bars = 15.00s, Interlocking Djembe + Huehuetl + Teponaztli + Aztec Flute/Brass)
     # -------------------------------------------------------------------------
     bpm = 128.0
     step_s = 60.0 / bpm / 4.0
@@ -574,76 +636,92 @@ def generate_all_music():
         beat_sub = st % 16
         root = roots[bar]
 
-        # Driving tribal war drums (huehuetl + djembe syncopation)
-        if beat_sub in (0, 3, 8, 10):
-            place_mix_loop(buf, synth_huehuetl_bass(64.0 if beat_sub == 0 else 76.0, 0.3), idx, 0.62 if beat_sub in (0, 8) else 0.45, pan=-0.08)
-        if beat_sub in (4, 12, 14, 15):
-            place_mix_loop(buf, synth_djembe(165 if beat_sub == 4 else 210, 0.17, slap=(beat_sub in (4, 12))), idx, 0.42 if beat_sub in (4, 12) else 0.28, pan=0.22)
+        # Driving Dunun + Huehuetl war drum foundation
+        if beat_sub in (0, 6, 8):
+            place_mix_loop(buf, synth_dunun_bass(58.0 if beat_sub == 0 else 73.4, 0.34), idx, 0.58, pan=-0.12)
+        if beat_sub in (3, 10, 14):
+            place_mix_loop(buf, synth_huehuetl_bass(76.0, 0.28), idx, 0.46, pan=0.12)
+        # Polyrhythmic interlocking Djembe slaps & tones
+        if beat_sub in (2, 4, 7, 11, 12, 15):
+            is_slap = beat_sub in (4, 12)
+            place_mix_loop(buf, synth_djembe(170 if is_slap else 215, 0.16, slap=is_slap), idx, 0.42 if is_slap else 0.28, pan=0.28 if beat_sub % 2 == 0 else -0.26)
+        # Talking drum pitch-bent transitional fills
+        if beat_sub == 13 and bar % 2 == 1:
+            place_mix_loop(buf, synth_talking_drum(165, 270, 0.22), idx, 0.38, pan=-0.3)
+        # Aztec Teponaztli wooden slit-drum rhythmic counter-pattern (3+3+2 clave feel!)
+        if beat_sub in (0, 3, 6, 9, 12):
+            tp_hz = 293.66 if beat_sub in (0, 6, 12) else 392.0
+            place_mix_loop(buf, synth_teponaztli(tp_hz, 0.17), idx, 0.28, pan=-0.35 if beat_sub < 8 else 0.35)
+        # Ayacachtli shaker rattle
         if beat_sub % 2 == 0:
-            place_mix_loop(buf, synth_shaker(0.05), idx, 0.22 if beat_sub % 4 == 2 else 0.13, pan=-0.32 if beat_sub % 4 == 0 else 0.32)
+            place_mix_loop(buf, synth_shaker(0.05), idx, 0.22 if beat_sub % 4 == 2 else 0.14, pan=-0.36 if beat_sub % 4 == 0 else 0.36)
 
-        # Driving octave bass ostinato
-        if beat_sub % 2 == 0:
-            b_note = root - 12 if beat_sub % 4 == 0 else root
-            place_mix_loop(buf, synth_bass_pulse(midi_to_hz(b_note), 0.22), idx, 0.42, pan=0.0)
-
-        # Syncopated marimba/balafon chord arpeggios
+        # Driving Balafon ostinato
         if beat_sub in (0, 3, 6, 8, 11, 14):
             arp_off = [0, 3, 7, 12, 7, 3][[0, 3, 6, 8, 11, 14].index(beat_sub)]
-            place_mix_loop(buf, synth_balafon(midi_to_hz(root + 12 + arp_off), 0.26), idx, 0.24, pan=-0.35 if beat_sub < 8 else 0.35)
+            place_mix_loop(buf, synth_balafon(midi_to_hz(root + 12 + arp_off), 0.24), idx, 0.26, pan=-0.32 if beat_sub < 8 else 0.32)
 
-        # Heroic brass/flute stabs
+        # Heroic Aztec Clay Flute + Ceremonial Brass Hooks
         if st in brass_hits:
             bm, bdur = brass_hits[st]
-            place_mix_loop(buf, synth_heroic_brass(midi_to_hz(bm), bdur, 1.0), idx, 0.34, pan=0.14)
-            place_mix_loop(buf, synth_clay_flute(midi_to_hz(bm + 12), bdur * 0.9), idx, 0.16, pan=-0.18)
+            place_mix_loop(buf, synth_heroic_brass(midi_to_hz(bm), bdur, 1.05), idx, 0.32, pan=0.14)
+            place_mix_loop(buf, synth_clay_flute(midi_to_hz(bm + 12), bdur * 0.95), idx, 0.24, pan=-0.18)
 
-    buf[:, 0] = simple_reverb(buf[:, 0], 0.26, 0.14)
-    buf[:, 1] = simple_reverb(buf[:, 1], 0.28, 0.14)
+        # Conch shell ceremonial accent on Bar 5 turnaround
+        if st == 64:
+            place_mix_loop(buf, synth_conch_shell(110.0, 1.15), idx, 0.32, pan=0.0)
+
+    buf[:, 0] = simple_reverb(buf[:, 0], 0.26, 0.15)
+    buf[:, 1] = simple_reverb(buf[:, 1], 0.28, 0.15)
     buf = normalize_lufs_approx(buf, -14.0)
     total_bytes += export_mp3(MUSIC_DIR / "bgm_battle_standard.mp3", buf, 112)
 
     # -------------------------------------------------------------------------
-    # 3. bgm_battle_intense.mp3 (145 BPM, 8 bars = 13.241s, Boss & Sudden Death!)
+    # 3. bgm_battle_intense.mp3 (146 BPM, 8 bars = 13.15s, Double-Time African War Drums + Conch Shell Blasts!)
     # -------------------------------------------------------------------------
-    bpm = 145.0
+    bpm = 146.0
     step_s = 60.0 / bpm / 4.0
     total_steps = 8 * 16
     n_samples = int(round(total_steps * step_s * SR))
     buf = np.zeros((n_samples, 2), dtype=np.float64)
 
-    roots = [50, 51, 50, 48, 50, 51, 53, 45]  # Phrygian tension!
+    roots = [50, 51, 50, 48, 50, 51, 53, 45]
     for st in range(total_steps):
         idx = int(round(st * step_s * SR))
         bar = st // 16
         beat_sub = st % 16
         root = roots[bar]
 
-        # Relentless double-time war drums
-        if beat_sub in (0, 2, 4, 6, 8, 10, 12, 14):
-            heavy = beat_sub in (0, 6, 8, 12)
-            place_mix_loop(buf, synth_huehuetl_bass(58.0 if heavy else 82.0, 0.25), idx, 0.68 if heavy else 0.38, pan=-0.1 if heavy else 0.15)
-        if beat_sub in (3, 4, 7, 11, 12, 14, 15):
-            place_mix_loop(buf, synth_djembe(220, 0.14, slap=True), idx, 0.38, pan=-0.28 if beat_sub % 2 == 0 else 0.28)
-        place_mix_loop(buf, synth_shaker(0.04), idx, 0.22 if beat_sub % 2 == 0 else 0.12, pan=0.35 if beat_sub % 2 == 0 else -0.35)
-
-        # Driving 16th/8th bass
+        # Relentless double-time Dunun + Huehuetl war drums
         if beat_sub % 2 == 0:
-            place_mix_loop(buf, synth_bass_pulse(midi_to_hz(root - 12), 0.18), idx, 0.5, pan=0.0)
+            heavy = beat_sub in (0, 6, 8, 12)
+            place_mix_loop(buf, synth_dunun_bass(55.0 if heavy else 78.0, 0.24), idx, 0.66 if heavy else 0.36, pan=-0.12 if heavy else 0.14)
+        # Rapid-fire Djembe + Talking Drum war rolls
+        if beat_sub in (3, 4, 7, 10, 11, 12, 14, 15):
+            place_mix_loop(buf, synth_djembe(225, 0.14, slap=(beat_sub in (4, 12, 15))), idx, 0.38, pan=-0.3 if beat_sub % 2 == 0 else 0.3)
+        if beat_sub in (13, 15):
+            place_mix_loop(buf, synth_talking_drum(155, 290, 0.18), idx, 0.35, pan=0.25 if beat_sub == 13 else -0.25)
+        # Urgent Teponaztli double-time slit drum
+        if beat_sub in (0, 2, 5, 8, 10, 13):
+            place_mix_loop(buf, synth_teponaztli(311.13 if beat_sub % 4 == 0 else 415.3, 0.14), idx, 0.28, pan=-0.36 if beat_sub < 8 else 0.36)
+        place_mix_loop(buf, synth_shaker(0.04), idx, 0.22 if beat_sub % 2 == 0 else 0.12, pan=0.38 if beat_sub % 2 == 0 else -0.38)
 
-        # Dramatic Boss Brass & Tribal Horn stabs
+        # Driving sub bass
+        if beat_sub % 2 == 0:
+            place_mix_loop(buf, synth_bass_pulse(midi_to_hz(root - 12), 0.18), idx, 0.48, pan=0.0)
+
+        # Dramatic Aztec Conch-Shell Blasts on phrase openings (Bar 1 & Bar 5)!
+        if st in (0, 64):
+            place_mix_loop(buf, synth_conch_shell(98.0 if st == 0 else 110.0, 1.3), idx, 0.44, pan=0.0)
+
+        # Fierce Ceremonial Brass & High Aztec Flute cries
         if beat_sub in (0, 6, 12):
             m_lead = root + (12 if beat_sub == 0 else 15 if beat_sub == 6 else 19)
-            place_mix_loop(buf, synth_heroic_brass(midi_to_hz(m_lead), 0.28, 1.35), idx, 0.36, pan=-0.2)
-            place_mix_loop(buf, synth_heroic_brass(midi_to_hz(m_lead - 5), 0.28, 1.2), idx, 0.28, pan=0.2)
+            place_mix_loop(buf, synth_heroic_brass(midi_to_hz(m_lead), 0.28, 1.35), idx, 0.35, pan=-0.2)
+            place_mix_loop(buf, synth_clay_flute(midi_to_hz(m_lead + 12), 0.26), idx, 0.24, pan=0.24)
 
-        # Urgent high balafon tension pattern
-        if beat_sub in (0, 3, 6, 9, 12, 14):
-            off = [0, 1, 7, 12, 7, 1][[0, 3, 6, 9, 12, 14].index(beat_sub)]
-            place_mix_loop(buf, synth_balafon(midi_to_hz(root + 24 + off), 0.18), idx, 0.22, pan=0.3 if beat_sub % 2 == 0 else -0.3)
-
-    buf[:, 0] = simple_reverb(buf[:, 0], 0.28, 0.15)
-    buf[:, 1] = simple_reverb(buf[:, 1], 0.3, 0.15)
+    buf[:, 0] = simple_reverb(buf[:, 0], 0.28, 0.16)
+    buf[:, 1] = simple_reverb(buf[:, 1], 0.3, 0.16)
     buf = normalize_lufs_approx(buf, -14.0)
     total_bytes += export_mp3(MUSIC_DIR / "bgm_battle_intense.mp3", buf, 112)
 

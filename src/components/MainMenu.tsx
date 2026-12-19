@@ -14,7 +14,7 @@ import {
   X,
   ChevronRight,
 } from "lucide-react";
-import { ARENAS, HEROES } from "@/game/data";
+import { ARENA_ORDER, ARENAS, HEROES } from "@/game/data";
 import { exportSaveCode, importSaveCode } from "@/game/storage";
 import { ArenaId, PlayerProgress } from "@/game/types";
 import { AudioControls } from "@/components/AudioControls";
@@ -110,19 +110,20 @@ export function MainMenu({
 
         <div className="flex items-center gap-1.5">
           <IOSFullscreenTip />
-          {/* Arena Selector Pills */}
-          <div className="hidden sm:flex items-center gap-1 rounded-xl border-2 border-[#111] bg-[#1b1612]/90 p-1">
-            {(Object.keys(ARENAS) as ArenaId[]).map((aid) => (
+          {/* Arena Selector Pills (All 7 Realms) */}
+          <div className="no-scrollbar hidden sm:flex max-w-[260px] lg:max-w-[390px] items-center gap-1 overflow-x-auto rounded-xl border-2 border-[#111] bg-[#1b1612]/90 p-1">
+            {ARENA_ORDER.map((aid) => (
               <button
                 key={aid}
+                data-testid={`menu-arena-${aid}`}
                 onClick={() => handleCycleArena(aid)}
-                className={`rounded-lg px-2.5 py-1 text-[10px] font-black uppercase tracking-wide transition ${
+                className={`shrink-0 rounded-lg px-2 py-1 text-[9px] font-black uppercase tracking-wide transition ${
                   progress.preferredArena === aid
                     ? "bg-[#f5b935] text-[#111]"
                     : "text-[#e6dac3]/75 hover:text-white"
                 }`}
               >
-                {aid === "classic" ? "Classic" : aid === "aztec" ? "Aztec" : "African"}
+                {ARENAS[aid].shortName}
               </button>
             ))}
           </div>

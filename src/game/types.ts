@@ -1,6 +1,15 @@
 export type Side = "left" | "right";
 export type Lane = "ground" | "air";
-export type ArenaId = "classic" | "aztec" | "african";
+export type ArenaId = "classic" | "aztec" | "african" | "meroe" | "chinampa" | "benin" | "caldera";
+export type PhysicalAttackStyle =
+  | "cleave"
+  | "pierce"
+  | "shield_bash"
+  | "ground_slam"
+  | "flurry"
+  | "trample_charge"
+  | "aerial_dive"
+  | "ranged";
 export type GameMode = "campaign" | "quick" | "hero_raid" | "pvp_castle" | "pvp_hero";
 export type FairnessMode = "balanced" | "unlocked";
 export type CameraMode = "free" | "frontline" | "hero";
@@ -50,6 +59,7 @@ export interface UnitDefinition {
   names: [string, string, string]; // Tech 1, Tech 2, Tech 3
   cultureTag: string;
   role: string;
+  attackStyle: PhysicalAttackStyle;
   tags: string[]; // GROUND, AIR, ANTI-AIR, TANK, AOE, POISON, etc.
   lane: Lane;
   manaCost: number;
@@ -102,6 +112,7 @@ export interface HeroDefinition {
   name: string;
   title: string;
   cultureTag: string;
+  attackStyle: PhysicalAttackStyle;
   description: string;
   passiveName: string;
   passiveDesc: string;
@@ -289,9 +300,19 @@ export interface BattleEntity {
   bossScale?: number;
   bossAuraColor?: string;
   bossAbilityTimer?: number;
-  // Hero direct control state
+  // Hero direct control & Twin-Stick / physical attack runtime state
   manualControl?: boolean;
   moveDir?: -1 | 0 | 1;
+  moveX?: number;
+  moveY?: number;
+  aimAngle?: number;
+  aimFiring?: boolean;
+  dashCd?: number;
+  dashTimer?: number;
+  dashDirX?: number;
+  dashDirY?: number;
+  chargedFirstHit?: boolean;
+  diveOffsetY?: number;
 }
 
 export interface BattleProjectile {
@@ -338,9 +359,23 @@ export interface BattleParticle {
   color: string;
   life: number;
   maxLife: number;
-  kind: "spark" | "ring" | "lightning_beam" | "smoke" | "heal" | "ember" | "frost" | "poison";
+  kind:
+    | "spark"
+    | "ring"
+    | "lightning_beam"
+    | "smoke"
+    | "heal"
+    | "ember"
+    | "frost"
+    | "poison"
+    | "slash_arc"
+    | "pierce_line"
+    | "shield_wave"
+    | "dust_cloud"
+    | "feather_burst";
   tx?: number;
   ty?: number;
+  angle?: number;
 }
 
 export interface FloatingText {
@@ -443,7 +478,11 @@ export interface CompactEntitySnap {
   rh: number;
   ac: string;
   hb: number;
-  st: number; // bitmask: 1=burn, 2=slow, 4=stun, 8=poison, 16=invuln
+  st: number; // bitmask: 1=burn, 2=slow, 4=stun, 8=poison, 16=invuln, 32=dash
+  aim?: number; // hero aim angle
+  af?: 0 | 1; // hero firing
+  dc?: number; // hero dash cd
+  dy?: number; // aerial dive offset Y
 }
 
 export interface CompactProjectileSnap {
@@ -493,7 +532,7 @@ export interface CompactBattleSnapshot {
   entities: CompactEntitySnap[];
   projectiles: CompactProjectileSnap[];
   events: {
-    t: "hit" | "aoe" | "bolt" | "heal" | "bow" | "skill" | "death" | "shake" | "sudden_death" | "emote";
+    t: "hit" | "aoe" | "bolt" | "heal" | "bow" | "skill" | "death" | "shake" | "sudden_death" | "emote" | "physical";
     x: number;
     y: number;
     tx?: number;
@@ -514,6 +553,16 @@ export type ClientMessage =
   | { type: "CMD_CAST_SKILL"; skillId: SkillId }
   | { type: "CMD_SUMMON_HERO" }
   | { type: "CMD_HERO_INPUT"; moveDir: -1 | 0 | 1; attack: boolean; skill: boolean; autoMode: boolean }
+  | {
+      type: "HERO_TWIN_STICK";
+      moveX: number;
+      moveY: number;
+      aimAngle: number;
+      firing: boolean;
+      dash: boolean;
+      skill: boolean;
+      autoMode: boolean;
+    }
   | { type: "SEND_EMOTE"; emote: EmoteId }
   | { type: "CMD_REMATCH" }
   | { type: "PING"; t: number };

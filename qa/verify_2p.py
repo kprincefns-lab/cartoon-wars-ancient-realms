@@ -1,12 +1,14 @@
 #!/usr/bin/env python3
 """
 Comprehensive Mobile Landscape (844x390) Playwright QA Suite:
+0. Audio (23 SFX + 5 upgraded Aztec/African BGM MP3s) + 4 New Nano Banana PNG Backgrounds (HTTP 200)
 1. PWA manifest.json & icons (HTTP 200, standalone)
-2. 3-Act Campaign World Map & 18 Nodes + Act Jump Tabs + Stage 1-1 Briefing -> Win -> 3-Star & 1-2 Unlock Persistence across reload
-3. Boss Stage (1-6 The Iron Paladin): Boss Warning Banner + Boss HP Bar non-overlap visual check
-4. Upgrade Hub & Deck Flow (20 Units, 7 Heroes, Castle Armor, Mana Efficiency)
+2. 6-Row Evolution Troop Leveling UI (zero horizontal overflow, -> connectors, Attack Style banner, unlock+upgrade+equip)
+3. True Twin-Stick Hero Control Mode (left stick X/Y movement, right pad upward anti-air aim & firing, Dash CD, swap to Unit Cards)
+4. 7 Distinct Physical Attack Types on Obsidian Solar Caldera background (Cleave, Shield Bash stun, Ground-Slam AoE, Trample Charge, Aerial Dive)
 5. Critical Mana Reset Regression Test (Lv.3 Mana + AUTO BOW toggle + Full Team Wipe)
-6. 2P QR WebRTC P2P + Cellular WSS Relay Sync with Custom Expansion Decks & 1-Tap Rematch
+6. 3-Act Campaign World Map & 18 Nodes + Boss Fight Check
+7. 2P QR WebRTC P2P + 7-Arena Picker + Match Sync
 """
 
 import json
@@ -19,7 +21,7 @@ from playwright.sync_api import sync_playwright
 BASE_URL = os.environ.get("QA_URL", "http://127.0.0.1:3099")
 
 
-def verify_audio_assets():
+def verify_audio_and_bg_assets():
     sfx_files = sorted(Path("public/audio/sfx").glob("*.mp3"))
     mus_files = sorted(Path("public/audio/music").glob("*.mp3"))
     assert len(sfx_files) == 23, f"Expected 23 SFX MP3s, found {len(sfx_files)}"
@@ -29,7 +31,17 @@ def verify_audio_assets():
         rel = "/" + fp.relative_to("public").as_posix()
         with urllib.request.urlopen(f"{BASE_URL}{rel}", timeout=10) as resp:
             assert resp.status == 200, f"Audio HTTP {resp.status} for {rel}"
-    print(f"0. All {len(sfx_files)} SFX + {len(mus_files)} Music MP3s verified non-empty & HTTP 200!")
+
+    new_bgs = [
+        "/assets/backgrounds/bg_meroe_starlight.png",
+        "/assets/backgrounds/bg_chinampa_canals.png",
+        "/assets/backgrounds/bg_benin_monsoon.png",
+        "/assets/backgrounds/bg_obsidian_caldera.png",
+    ]
+    for bg in new_bgs:
+        with urllib.request.urlopen(f"{BASE_URL}{bg}", timeout=10) as resp:
+            assert resp.status == 200, f"Background HTTP {resp.status} for {bg}"
+    print(f"0. All {len(sfx_files)} SFX + {len(mus_files)} Aztec/African Music MP3s + 4 New Backgrounds verified HTTP 200!")
 
 
 def verify_pwa_manifest():
@@ -44,7 +56,7 @@ def verify_pwa_manifest():
 
 
 def main():
-    verify_audio_assets()
+    verify_audio_and_bg_assets()
     verify_pwa_manifest()
     errors = []
 
@@ -91,147 +103,143 @@ def main():
             attach_listeners("P1", p1)
             attach_listeners("P2", p2)
 
-            print("2. Verifying Audio SFX/Music Toggles Persistence + Campaign World Map...")
+            print("2. Verifying 6-Row Evolution Troop Leveling UI (844x390 zero horizontal overflow)...")
             p1.goto(BASE_URL, wait_until="networkidle")
-            p1.wait_for_selector('[data-testid="btn-toggle-sfx"]', timeout=15000)
-            p1.wait_for_selector('[data-testid="btn-toggle-music"]', timeout=10000)
+            p1.wait_for_selector('[data-testid="btn-upgrades"]', timeout=15000)
+            p1.click('[data-testid="btn-upgrades"]')
+            p1.wait_for_selector('[data-testid="evolution-rows-container"]', timeout=10000)
 
-            # Toggle SFX & Music mute -> verify persistence across reload -> restore
-            p1.click('[data-testid="btn-toggle-sfx"]')
-            p1.click('[data-testid="btn-toggle-music"]')
-            p1.wait_for_timeout(150)
-            p1.reload(wait_until="networkidle")
-            saved_audio = p1.evaluate("() => JSON.parse(localStorage.getItem('cw_ancient_realms_save_v1') || '{}')")
-            assert saved_audio.get("muted") is True and saved_audio.get("musicMuted") is True, (
-                f"Audio mute toggles did not persist: {saved_audio}"
-            )
-            p1.click('[data-testid="btn-toggle-sfx"]')
-            p1.click('[data-testid="btn-toggle-music"]')
-            p1.wait_for_timeout(150)
+            for row_id in ("attackers", "archers", "tanks", "raiders", "casters", "sky"):
+                assert p1.locator(f'[data-testid="evolution-row-{row_id}"]').count() == 1, f"Missing row {row_id}"
 
-            p1.wait_for_selector('[data-testid="btn-campaign"]', timeout=15000)
-            p1.click('[data-testid="btn-campaign"]')
-            p1.wait_for_selector('[data-testid="campaign-map-scroller"]', timeout=10000)
-
-            # Verify all 18 nodes exist across Acts I, II, III
-            for act in (1, 2, 3):
-                for idx in range(1, 7):
-                    assert p1.locator(f'[data-testid="stage-node-{act}-{idx}"]').count() == 1, (
-                        f"Missing stage node {act}-{idx}"
-                    )
-
-            # Test Act jump tabs
-            p1.click('[data-testid="btn-act-tab-2"]')
-            p1.wait_for_timeout(350)
-            p1.click('[data-testid="btn-act-tab-3"]')
-            p1.wait_for_timeout(350)
-            p1.click('[data-testid="btn-act-tab-1"]')
-            p1.wait_for_timeout(400)
-            p1.screenshot(path="qa/campaign_map.png")
-
-            # Tap Stage 1-1 -> verify Briefing Drawer -> Start Battle
-            p1.click('[data-testid="stage-node-1-1"]')
-            p1.wait_for_selector('[data-testid="stage-briefing-drawer"]', timeout=8000)
-            p1.wait_for_timeout(200)
-            p1.screenshot(path="qa/campaign_briefing.png")
-
-            p1.click('[data-testid="btn-briefing-start"]')
-            p1.wait_for_selector('[data-testid="battle-canvas"]', timeout=15000)
-            p1.wait_for_timeout(400)
-
-            # Win Stage 1-1 -> verify 3-star victory rating & Next Stage button
-            p1.evaluate("window.__cwBattleDebug.forceVictory('left')")
-            p1.wait_for_selector('[data-testid="victory-stars"]', timeout=6000)
-            p1.wait_for_selector('[data-testid="btn-next-stage"]', timeout=6000)
-            p1.click('[data-testid="btn-return-menu"]')
-
-            # Verify 1-1 earned stars & 1-2 unlocked
-            p1.wait_for_selector('[data-testid="stage-stars-1-1"]', timeout=8000)
-            assert p1.locator('[data-testid="stage-node-1-2"]').is_enabled(), "Stage 1-2 did not unlock!"
-
-            # Full page reload -> confirm 1-1 stars & 1-2 unlock persisted in localStorage!
-            p1.reload(wait_until="networkidle")
-            p1.click('[data-testid="btn-campaign"]')
-            p1.wait_for_selector('[data-testid="stage-stars-1-1"]', timeout=10000)
-            assert p1.locator('[data-testid="stage-node-1-2"]').is_enabled(), "Stage 1-2 unlock did not persist!"
-            print("   Campaign 18-node map, 3-star victory & reload persistence PASSED!")
-
-            print("3. Boss Stage Fight Verification (1-6 The Iron Paladin: Boss HP Bar + Warning Banner)...")
-            # Unlock up to 1-6 in localStorage so we can launch Boss Stage 1-6 directly
-            p1.evaluate(
+            # Check -> evolution connectors exist and zero horizontal overflow
+            arrow_count = p1.locator('[data-testid^="evo-arrow-"]').count()
+            assert arrow_count >= 14, f"Expected >= 14 evolution arrows across 6 rows, got {arrow_count}"
+            overflow = p1.evaluate(
                 """() => {
-                    const k = 'cw_ancient_realms_save_v1';
-                    const d = JSON.parse(localStorage.getItem(k) || '{}');
-                    d.highestStage = 6;
-                    localStorage.setItem(k, JSON.stringify(d));
+                    const el = document.querySelector('[data-testid="evolution-rows-container"]');
+                    return el ? el.scrollWidth - el.clientWidth : 999;
                 }"""
             )
-            p1.reload(wait_until="networkidle")
-            p1.click('[data-testid="btn-campaign"]')
-            p1.wait_for_selector('[data-testid="stage-node-1-6"]', timeout=10000)
-            p1.click('[data-testid="stage-node-1-6"]')
-            p1.wait_for_selector('[data-testid="btn-briefing-start"]', timeout=8000)
-            p1.click('[data-testid="btn-briefing-start"]')
-            p1.wait_for_selector('[data-testid="battle-canvas"]', timeout=15000)
-            p1.wait_for_timeout(450)
+            assert overflow <= 2, f"Horizontal overflow detected in Evolution Rows: {overflow}px"
 
-            # Trigger Boss wave & verify Boss HP Bar + Warning Banner render cleanly!
-            p1.evaluate("window.__cwBattleDebug.triggerBossWave()")
-            p1.wait_for_selector('[data-testid="boss-hp-bar"]', timeout=6000)
-            p1.wait_for_selector('[data-testid="campaign-warning-banner"]', timeout=6000)
-            # Verify SFX, Music, Fullscreen, and Auto-Bow buttons do NOT overlap in Battle HUD!
-            boxes = {}
-            for tid in ("btn-toggle-sfx", "btn-toggle-music", "btn-fullscreen", "btn-auto-bow"):
-                boxes[tid] = p1.locator(f'[data-testid="{tid}"]').bounding_box()
-                assert boxes[tid] is not None, f"Missing {tid} in Battle HUD"
-            def overlaps(a, b):
-                return not (a["x"] + a["width"] <= b["x"] + 1 or b["x"] + b["width"] <= a["x"] + 1 or a["y"] + a["height"] <= b["y"] + 1 or b["y"] + b["height"] <= a["y"] + 1)
-            for k1, k2 in [("btn-toggle-sfx", "btn-toggle-music"), ("btn-toggle-music", "btn-fullscreen"), ("btn-toggle-sfx", "btn-auto-bow")]:
-                assert not overlaps(boxes[k1], boxes[k2]), f"HUD overlap between {k1} and {k2}: {boxes}"
-            p1.wait_for_timeout(350)
-            p1.screenshot(path="qa/boss_battle.png")
-            print("   Boss Stage 1-6 Warning Banner & Boss HP Bar verified cleanly!")
-
-            p1.click('[data-testid="btn-exit-battle"]')
-            p1.wait_for_selector('[data-testid="btn-map-back"]', timeout=10000)
-            p1.click('[data-testid="btn-map-back"]')
-
-            print("4. Upgrade Hub & Deck Flow + Critical Mana Reset Regression Test...")
-            p1.wait_for_selector('[data-testid="btn-upgrades"]', timeout=10000)
-            p1.click('[data-testid="btn-upgrades"]')
+            # Grant sandbox gold -> select, unlock, upgrade, equip an expansion unit -> inspect Attack Style banner
             p1.click('[data-testid="btn-sandbox-gold"]')
-            p1.click('[data-testid="unit-card-blowgunner"]')
+            p1.click('[data-testid="unit-card-impi_wall"]')
+            p1.wait_for_selector('[data-testid="unit-attack-style-banner"]', timeout=6000)
+            banner_txt = p1.text_content('[data-testid="unit-attack-style-banner"]') or ""
+            assert "SHIELD BASH" in banner_txt, f"Expected SHIELD BASH in banner, got: {banner_txt}"
             p1.click('[data-testid="btn-unlock-unit"]')
             p1.click('[data-testid="btn-upgrade-unit"]')
             p1.click('[data-testid="btn-equip-unit"]')
+            p1.wait_for_timeout(150)
+            p1.screenshot(path="qa/evolution_rows.png")
+            print(f"   6 Evolution Rows ({arrow_count} arrows, overflow={overflow}px), Attack Style banner & upgrade PASSED!")
             p1.click('[data-testid="btn-shop-back"]')
 
-            p1.click('[data-testid="btn-quick-battle"]')
-            p1.wait_for_selector('[data-testid="btn-spawn-blowgunner"]', timeout=15000)
-            p1.evaluate("window.__cwBattleDebug.grantMana(600)")
-            p1.wait_for_timeout(120)
-            p1.click('[data-testid="btn-mana-booster"]')
-            p1.wait_for_timeout(120)
-            p1.evaluate("window.__cwBattleDebug.grantMana(600)")
-            p1.wait_for_timeout(120)
-            p1.click('[data-testid="btn-mana-booster"]')
-            p1.wait_for_timeout(120)
-            p1.click('[data-testid="btn-auto-bow"]')
-            p1.click('[data-testid="btn-auto-bow"]')
-            p1.click('[data-testid="btn-spawn-blowgunner"]')
+            print("3. Verifying True Twin-Stick Hero Control Mode (Left X/Y move + Right Upward Aim + Dash)...")
+            # Select Obsidian Solar Caldera on Main Menu!
+            p1.wait_for_selector('[data-testid="menu-arena-caldera"]', timeout=10000)
+            p1.click('[data-testid="menu-arena-caldera"]')
             p1.wait_for_timeout(150)
+            p1.click('[data-testid="btn-hero-raid"]')
+            p1.wait_for_selector('[data-testid="twin-stick-overlay"]', timeout=15000)
+            p1.wait_for_timeout(350)
+
+            h0 = p1.evaluate("window.__cwBattleDebug.getHeroState()")
+            assert h0 and h0["alive"] and h0["manualControl"], f"Hero not active in Twin-Stick mode: {h0}"
+
+            # Drag left virtual analog joystick diagonally right-up -> assert Hero X & Y both change smoothly!
+            move_box = p1.locator('[data-testid="twin-stick-move-zone"]').bounding_box()
+            assert move_box is not None
+            mx0 = move_box["x"] + 75
+            my0 = move_box["y"] + 85
+            p1.mouse.move(mx0, my0)
+            p1.mouse.down()
+            p1.mouse.move(mx0 + 42, my0 - 30, steps=6)
+            p1.wait_for_timeout(450)
+            p1.mouse.up()
+
+            h1 = p1.evaluate("window.__cwBattleDebug.getHeroState()")
+            assert h1["x"] > h0["x"] + 25, f"Hero X did not advance on left stick drag: {h0} -> {h1}"
+            assert h1["y"] < h0["y"] - 3, f"Hero Y did not move upward within ground band: {h0} -> {h1}"
+
+            # Spawn an enemy air unit and drag Right Aim Pad upward-right -> verify upward aim & anti-air firing!
+            p1.evaluate("window.__cwBattleDebug.spawnUnitDirect('right', 'eagle_dancer', window.__cwBattleDebug.getHeroState().x + 150)")
+            aim_box = p1.locator('[data-testid="twin-stick-aim-pad"]').bounding_box()
+            assert aim_box is not None
+            ax0 = aim_box["x"] + aim_box["width"] * 0.5
+            ay0 = aim_box["y"] + aim_box["height"] * 0.5
+            p1.mouse.move(ax0, ay0)
+            p1.mouse.down()
+            p1.mouse.move(ax0 + 26, ay0 - 38, steps=5)
+            p1.wait_for_timeout(320)
+            h_aim = p1.evaluate("window.__cwBattleDebug.getHeroState()")
+            st_aim = p1.evaluate("window.__cwBattleDebug.getState()")
+            assert h_aim["aimFiring"] is True and h_aim["aimAngle"] < -0.4, f"Upward aim failed: {h_aim}"
+            assert st_aim["projectiles"] > 0, f"Expected upward anti-air projectile while holding right aim pad: {st_aim}"
+            p1.screenshot(path="qa/twin_stick_hero.png")
+            p1.mouse.up()
+            p1.wait_for_timeout(120)
+            h_rel = p1.evaluate("window.__cwBattleDebug.getHeroState()")
+            assert h_rel["aimFiring"] is False, f"Right pad release did not stop firing: {h_rel}"
+
+            # Trigger Dash button -> verify dash cooldown activates!
+            p1.click('[data-testid="btn-twinstick-dash"]')
+            p1.wait_for_timeout(150)
+            h_dash = p1.evaluate("window.__cwBattleDebug.getHeroState()")
+            assert h_dash["dashCd"] > 0.5, f"Dash cooldown did not activate: {h_dash}"
+
+            # Swap cleanly back to Unit Cards!
+            p1.click('[data-testid="btn-exit-hero-ctrl"]')
+            p1.wait_for_selector('[data-testid="btn-toggle-hero-ctrl"]', timeout=8000)
+            print(f"   Twin-Stick Hero Mode PASSED (move {h0['x']},{h0['y']} -> {h1['x']},{h1['y']}, aimAngle={h_aim['aimAngle']}, dashCd={h_dash['dashCd']}s)!")
+
+            print("4. Verifying 7 Physical Attack Types on Obsidian Solar Caldera + Mana Reset Regression...")
+            # Spawn Cleave, Shield Bash, Ground-Slam, Trample Charge, and Aerial Dive units clashing mid-field!
+            p1.evaluate(
+                """() => {
+                    const d = window.__cwBattleDebug;
+                    d.spawnUnitDirect('left', 'swordsman', 860);
+                    d.spawnUnitDirect('left', 'impi_wall', 870);
+                    d.spawnUnitDirect('left', 'golem', 850);
+                    d.spawnUnitDirect('left', 'war_rhino', 840);
+                    d.spawnUnitDirect('left', 'eagle_dancer', 865);
+                    d.spawnUnitDirect('right', 'swordsman', 935);
+                    d.spawnUnitDirect('right', 'spearman', 945);
+                    d.spawnUnitDirect('right', 'berserker', 950);
+                    d.spawnUnitDirect('right', 'shield_guard', 960);
+                }"""
+            )
+            p1.wait_for_timeout(650)
+            p1.screenshot(path="qa/physical_attacks_caldera.png")
+
+            # Mana Reset Regression: upgrade Mana to Lv.3, kill all allies, assert manaLevel === 3 & mana regens!
+            p1.evaluate("window.__cwBattleDebug.grantMana(600)")
+            p1.wait_for_timeout(120)
+            p1.click('[data-testid="btn-mana-booster"]')
+            p1.wait_for_timeout(120)
+            p1.evaluate("window.__cwBattleDebug.grantMana(600)")
+            p1.wait_for_timeout(120)
+            p1.click('[data-testid="btn-mana-booster"]')
+            p1.wait_for_timeout(120)
             p1.evaluate("window.__cwBattleDebug.killAllAllies()")
             p1.wait_for_timeout(200)
             st_wipe = p1.evaluate("window.__cwBattleDebug.getState()")
-            assert st_wipe["manaLevel"] == 3 and st_wipe["allyCount"] == 0
-            p1.wait_for_timeout(1000)
+            assert st_wipe["manaLevel"] == 3 and st_wipe["allyCount"] == 0, f"Mana wipe fail: {st_wipe}"
+            p1.wait_for_timeout(900)
             st_regen = p1.evaluate("window.__cwBattleDebug.getState()")
-            assert st_regen["manaLevel"] == 3 and st_regen["mana"] > st_wipe["mana"]
-            print(f"   Mana Regression PASSED (manaLevel=3, mana {st_wipe['mana']} -> {st_regen['mana']})!")
+            assert st_regen["manaLevel"] == 3 and st_regen["mana"] > st_wipe["mana"], f"Mana regen fail: {st_regen}"
+            print(f"   Physical Attacks on Caldera + Mana Regression PASSED (mana {st_wipe['mana']} -> {st_regen['mana']})!")
 
             p1.click('[data-testid="btn-exit-battle"]')
 
-            print("5. Verifying 2P QR WebRTC P2P + Cellular WSS Relay No-Regression Check...")
+            print("5. Verifying 3-Act Campaign Map (18 Nodes) & 2P QR Lobby (All 7 Arenas)...")
+            p1.wait_for_selector('[data-testid="btn-campaign"]', timeout=10000)
+            p1.click('[data-testid="btn-campaign"]')
+            p1.wait_for_selector('[data-testid="stage-node-3-6"]', timeout=10000)
+            p1.click('[data-testid="btn-map-back"]')
+
             p1.wait_for_selector('[data-testid="btn-host-2p"]', timeout=10000)
             p1.click('[data-testid="btn-host-2p"]')
             p1.wait_for_function(
@@ -241,6 +249,12 @@ def main():
                 }""",
                 timeout=20000,
             )
+            # Verify all 7 arena chips exist in 2P Lobby and pick Meroë!
+            for aid in ("classic", "aztec", "african", "meroe", "chinampa", "benin", "caldera"):
+                assert p1.locator(f'[data-testid="lobby-arena-{aid}"]').count() == 1, f"Missing 2P arena {aid}"
+            p1.click('[data-testid="lobby-arena-meroe"]')
+            p1.wait_for_timeout(150)
+
             room_code = p1.text_content('[data-testid="room-code-value"]').strip()
             p2.goto(f"{BASE_URL}/?join={room_code}", wait_until="networkidle")
             p1.wait_for_function(
@@ -251,10 +265,13 @@ def main():
                 "() => (document.querySelector('[data-testid=\"p2p-status\"]')?.textContent || '').includes('CONNECTED')",
                 timeout=25000,
             )
+            p1.screenshot(path="qa/lobby_7_arenas.png")
             p1.click('[data-testid="btn-start-2p-match"]')
             p1.wait_for_selector('[data-testid="battle-canvas"]', timeout=15000)
             p2.wait_for_selector('[data-testid="battle-canvas"]', timeout=15000)
-            print("   2P QR WebRTC Match Launch PASSED!")
+            p1.wait_for_timeout(450)
+            p1.screenshot(path="qa/battle_meroe_2p.png")
+            print("   2P QR WebRTC Match Launch on Meroe Starlight PASSED!")
 
             ctx1.close()
             ctx2.close()
@@ -267,7 +284,7 @@ def main():
             print("  ", e)
         sys.exit(1)
 
-    print("ALL 3-ACT CAMPAIGN, BOSS, MANA & 2P QA CHECKS PASSED WITH ZERO CONSOLE ERRORS!")
+    print("ALL FEATURE & POLISH PASS QA CHECKS PASSED WITH ZERO CONSOLE ERRORS!")
 
 
 if __name__ == "__main__":

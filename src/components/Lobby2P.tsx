@@ -3,7 +3,7 @@
 import { useEffect, useState } from "react";
 import { QRCodeSVG } from "qrcode.react";
 import { ArrowLeft, Copy, Check, Wifi, Swords, Scale, Flame, Users, Loader2, RefreshCw } from "lucide-react";
-import { ARENAS, buildLoadout } from "@/game/data";
+import { ARENA_ORDER, ARENAS, buildLoadout } from "@/game/data";
 import { ArenaId, FairnessMode, HostMessage, PlayerLoadout, PlayerProgress } from "@/game/types";
 import { PeerConnectionStatus, TransportKind, WebRTCPeerManager } from "@/net/peerManager";
 import { FullscreenButton, IOSFullscreenTip } from "@/components/FullscreenControls";
@@ -501,20 +501,24 @@ export function Lobby2P({
             </div>
 
             {/* Arena & Mode Row */}
-            <div className="grid grid-cols-2 gap-2">
+            <div className="flex flex-col gap-2">
               <div>
-                <div className="mb-1 text-[10px] font-black uppercase text-white/65">Battlefield Arena</div>
-                <div className="flex gap-1">
-                  {(Object.keys(ARENAS) as ArenaId[]).map((aid) => (
+                <div className="mb-1 flex items-center justify-between text-[10px] font-black uppercase text-white/65">
+                  <span>Battlefield Arena (7 Realms)</span>
+                  <span className="text-[#ffd166]">{ARENAS[arena].name}</span>
+                </div>
+                <div className="no-scrollbar flex gap-1 overflow-x-auto pb-0.5">
+                  {ARENA_ORDER.map((aid) => (
                     <button
                       key={aid}
+                      data-testid={`lobby-arena-${aid}`}
                       disabled={role !== "host"}
                       onClick={() => updateHostSetting(aid, fairness, matchMode)}
-                      className={`ink-btn flex-1 rounded-lg py-1.5 text-[10px] font-black uppercase ${
+                      className={`ink-btn shrink-0 rounded-lg px-2 py-1 text-[9px] font-black uppercase ${
                         arena === aid ? "bg-[#f5b935] text-[#111]" : "bg-[#29211a] text-white/75"
                       }`}
                     >
-                      {aid === "classic" ? "Classic" : aid === "aztec" ? "Aztec" : "African"}
+                      {ARENAS[aid].shortName}
                     </button>
                   ))}
                 </div>
@@ -522,7 +526,7 @@ export function Lobby2P({
 
               <div>
                 <div className="mb-1 text-[10px] font-black uppercase text-white/65">Battle Mode</div>
-                <div className="flex gap-1">
+                <div className="flex gap-1.5">
                   <button
                     disabled={role !== "host"}
                     onClick={() => updateHostSetting(arena, fairness, "pvp_castle")}

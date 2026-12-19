@@ -3,6 +3,7 @@
 import { useState } from "react";
 import {
   ArrowLeft,
+  ArrowRight,
   Check,
   Sparkles,
   Shield,
@@ -14,11 +15,13 @@ import {
   RotateCcw,
   FlaskConical,
 } from "lucide-react";
+import { ATTACK_STYLE_META } from "@/engine/combat";
 import {
   computeCastleMetrics,
   computeHeroStats,
   computeMiscMetrics,
   computeUnitStats,
+  EVOLUTION_ROWS,
   getBowPowerTier,
   getCastleUpgradeCost,
   getHeroLevelUpCost,
@@ -31,7 +34,6 @@ import {
   HEROES,
   SKILL_ORDER,
   SKILLS,
-  UNIT_ORDER,
   UNITS,
 } from "@/game/data";
 import { sfx } from "@/game/audio";
@@ -402,74 +404,138 @@ export function UpgradeShop({ progress, onUpdateProgress, onBack }: UpgradeShopP
                 </div>
               </div>
 
-              {/* 20-Unit Scrollable Roster */}
-              <div className="no-scrollbar grid min-h-0 flex-1 grid-cols-4 gap-1.5 overflow-y-auto pr-1 content-start">
-                {UNIT_ORDER.map((id) => {
-                  const def = UNITS[id];
-                  const up = progress.units[id];
-                  const eq = progress.equippedUnits.includes(id);
-                  const active = selectedUnit === id;
-                  return (
-                    <button
-                      key={id}
-                      data-testid={`unit-card-${id}`}
-                      onClick={() => setSelectedUnit(id)}
-                      className={`ink-btn relative flex flex-col items-center rounded-xl p-1 text-center ${
-                        active
-                          ? "bg-[#382d20] ring-2 ring-[#f5b935]"
-                          : up.unlocked
-                          ? "bg-[#211b16] hover:bg-[#2c241d]"
-                          : "bg-[#171310] opacity-75"
-                      }`}
-                    >
-                      {eq && (
-                        <span className="absolute right-1 top-1 rounded bg-[#22c55e] px-1 text-[7px] font-black text-[#111]">
-                          DECK
+              {/* 6 Labeled Horizontal Evolution Rows with Glowing -> Connectors */}
+              <div
+                data-testid="evolution-rows-container"
+                className="no-scrollbar flex min-h-0 flex-1 flex-col gap-1.5 overflow-y-auto overflow-x-hidden pr-1"
+              >
+                {EVOLUTION_ROWS.map((row, rowIdx) => (
+                  <div
+                    key={row.id}
+                    data-testid={`evolution-row-${row.id}`}
+                    className="rounded-xl border border-white/10 bg-[#17120e] px-2 py-1.5"
+                  >
+                    <div className="mb-1 flex items-center justify-between gap-2">
+                      <div className="flex items-center gap-1.5 min-w-0">
+                        <span
+                          className="h-2.5 w-1 shrink-0 rounded-full"
+                          style={{ backgroundColor: row.accent }}
+                        />
+                        <span className="truncate text-[9px] font-black uppercase tracking-wide text-[#ffd166]">
+                          Row {rowIdx + 1} — {row.title}
                         </span>
-                      )}
-                      {!up.unlocked && (
-                        <Lock className="absolute left-1 top-1 h-2.5 w-2.5 text-[#f5b935]" />
-                      )}
-                      <span className="absolute left-1 bottom-1 rounded bg-black/55 px-1 text-[7px] font-black text-[#38bdf8]">
-                        {def.manaCost}M
+                      </div>
+                      <span className="hidden sm:inline truncate text-[8px] font-semibold text-white/45">
+                        {row.subtitle}
                       </span>
-                      <img
-                        src={`/assets/sprites/${def.spriteKey}.png`}
-                        alt={def.names[0]}
-                        className="h-10 w-10 object-contain"
-                      />
-                      <div className="mt-0.5 line-clamp-1 text-[9px] font-black leading-tight text-white">
-                        {def.names[up.tech - 1]}
-                      </div>
-                      <div className="text-[8px] font-bold text-[#f5b935]">
-                        {up.unlocked ? `Lv.${up.level} T${up.tech}` : `🪙${def.unlockCost}`}
-                      </div>
-                    </button>
-                  );
-                })}
+                    </div>
+
+                    <div className="flex items-center gap-1">
+                      {row.units.map((id, idx) => {
+                        const def = UNITS[id];
+                        const up = progress.units[id];
+                        const eq = progress.equippedUnits.includes(id);
+                        const active = selectedUnit === id;
+                        const styleMeta = ATTACK_STYLE_META[def.attackStyle];
+                        return (
+                          <div key={id} className="flex min-w-0 flex-1 items-center gap-1">
+                            <button
+                              data-testid={`unit-card-${id}`}
+                              onClick={() => setSelectedUnit(id)}
+                              className={`ink-btn relative flex min-w-0 flex-1 flex-col items-center rounded-xl px-1 py-1 text-center transition ${
+                                active
+                                  ? "bg-[#382d20] ring-2 ring-[#f5b935]"
+                                  : up.unlocked
+                                  ? "bg-[#221c17] hover:bg-[#2c241d]"
+                                  : "bg-[#14100d] opacity-75"
+                              }`}
+                            >
+                              {/* Top badges: Lock / Tech Tier / Deck */}
+                              <div className="flex w-full items-center justify-between gap-0.5 leading-none">
+                                {!up.unlocked ? (
+                                  <Lock className="h-2.5 w-2.5 shrink-0 text-[#f5b935]" />
+                                ) : (
+                                  <span
+                                    className={`rounded px-1 text-[7px] font-black ${
+                                      up.tech === 3
+                                        ? "bg-[#22e5a5] text-[#111]"
+                                        : up.tech === 2
+                                        ? "bg-[#f5b935] text-[#111]"
+                                        : "bg-white/15 text-white/80"
+                                    }`}
+                                  >
+                                    T{up.tech}
+                                  </span>
+                                )}
+                                {eq ? (
+                                  <span className="rounded bg-[#22c55e] px-1 text-[6.5px] font-black text-[#111]">
+                                    DECK
+                                  </span>
+                                ) : (
+                                  <span className="text-[7px] font-black text-[#38bdf8]">{def.manaCost}M</span>
+                                )}
+                              </div>
+
+                              <img
+                                src={`/assets/sprites/${def.spriteKey}.png`}
+                                alt={def.names[0]}
+                                className="my-0.5 h-8 w-8 object-contain"
+                              />
+
+                              <div className="w-full truncate text-[8px] font-black leading-tight text-white">
+                                {def.names[up.tech - 1]}
+                              </div>
+
+                              <div className="mt-0.5 flex w-full items-center justify-between gap-0.5">
+                                <span
+                                  className={`truncate rounded px-1 py-[1px] text-[6.5px] font-black uppercase ${styleMeta.bgClass}`}
+                                >
+                                  {styleMeta.shortTag}
+                                </span>
+                                <span className="shrink-0 text-[7.5px] font-black text-[#f5b935]">
+                                  {up.unlocked ? `Lv.${up.level}` : `🪙${def.unlockCost}`}
+                                </span>
+                              </div>
+                            </button>
+
+                            {idx < row.units.length - 1 && (
+                              <span
+                                data-testid={`evo-arrow-${id}`}
+                                className="flex shrink-0 items-center justify-center text-[#f5b935] drop-shadow-[0_0_5px_rgba(245,185,53,0.75)]"
+                                aria-hidden="true"
+                              >
+                                <ArrowRight className="h-3.5 w-3.5 stroke-[3]" />
+                              </span>
+                            )}
+                          </div>
+                        );
+                      })}
+                    </div>
+                  </div>
+                ))}
               </div>
             </div>
 
-            {/* Right: Selected Unit Inspector with Before -> After Stat Preview */}
-            <div className="ink-panel col-span-5 flex flex-col justify-between rounded-2xl bg-[#1e1813] p-2.5">
+            {/* Right: Selected Unit Inspector with Attack Style + Before -> After Stat Preview */}
+            <div className="ink-panel col-span-5 flex flex-col justify-between overflow-y-auto no-scrollbar rounded-2xl bg-[#1e1813] p-2">
               <div>
-                <div className="flex items-start gap-2.5">
-                  <div className="flex h-14 w-14 shrink-0 items-center justify-center rounded-xl border-2 border-[#111] bg-[#2c241d]">
+                <div className="flex items-start gap-2">
+                  <div className="flex h-12 w-12 shrink-0 items-center justify-center rounded-xl border-2 border-[#111] bg-[#2c241d]">
                     <img
                       src={`/assets/sprites/${uDef.spriteKey}.png`}
                       alt={uDef.names[uProg.tech - 1]}
-                      className="h-12 w-12 object-contain"
+                      className="h-10 w-10 object-contain"
                     />
                   </div>
                   <div className="min-w-0 flex-1">
                     <div className="flex flex-wrap items-center gap-1">
-                      <span className="rounded bg-[#f5b935] px-1.5 py-0.5 text-[8px] font-black uppercase text-[#111]">
+                      <span className="rounded bg-[#f5b935] px-1.5 py-0.5 text-[7.5px] font-black uppercase text-[#111]">
                         {uDef.cultureTag}
                       </span>
                       {uDef.tags.map((tag) => (
                         <span
                           key={tag}
-                          className={`rounded px-1 py-0.5 text-[8px] font-black uppercase ${
+                          className={`rounded px-1 py-0.5 text-[7.5px] font-black uppercase ${
                             TAG_COLORS[tag] || "bg-white/10 text-white"
                           }`}
                         >
@@ -477,17 +543,42 @@ export function UpgradeShop({ progress, onUpdateProgress, onBack }: UpgradeShopP
                         </span>
                       ))}
                     </div>
-                    <h2 className="mt-0.5 truncate text-sm font-black text-white">
+                    <h2 className="mt-0.5 truncate text-xs font-black text-white">
                       {uDef.names[uProg.tech - 1]}
                     </h2>
-                    <div className="text-[10px] font-bold text-[#ffd166]">
-                      Lv.{uProg.level}/20 • Tech {uProg.tech}/3 • {uDef.role} • {uDef.manaCost} Mana
+                    <div className="text-[9.5px] font-bold text-[#ffd166]">
+                      Lv.{uProg.level}/20 • Tech {uProg.tech}/3 • {uDef.manaCost} Mana
                     </div>
                   </div>
                 </div>
 
+                {/* Distinct Physical / Ranged Attack Style Banner */}
+                <div
+                  data-testid="unit-attack-style-banner"
+                  className="mt-1.5 flex items-start gap-1.5 rounded-xl border border-white/10 bg-[#14100d] px-2 py-1"
+                >
+                  <span className="text-sm leading-none">{ATTACK_STYLE_META[uDef.attackStyle].icon}</span>
+                  <div className="min-w-0 flex-1 leading-tight">
+                    <div className="flex items-center gap-1.5">
+                      <span
+                        className={`rounded px-1 py-0.5 text-[7.5px] font-black uppercase ${
+                          ATTACK_STYLE_META[uDef.attackStyle].bgClass
+                        }`}
+                      >
+                        {ATTACK_STYLE_META[uDef.attackStyle].shortTag}
+                      </span>
+                      <span className="truncate text-[9px] font-black text-white">
+                        {ATTACK_STYLE_META[uDef.attackStyle].label}
+                      </span>
+                    </div>
+                    <p className="mt-0.5 text-[8.5px] text-[#e6dac3]/75 leading-snug">
+                      {ATTACK_STYLE_META[uDef.attackStyle].description}
+                    </p>
+                  </div>
+                </div>
+
                 {/* Before -> After Stat Preview Grid */}
-                <div className="mt-2 grid grid-cols-3 gap-1 rounded-xl border border-white/10 bg-[#14100d] p-1.5 text-center text-[9px]">
+                <div className="mt-1.5 grid grid-cols-3 gap-1 rounded-xl border border-white/10 bg-[#14100d] p-1.5 text-center text-[8.5px]">
                   <div>
                     <div className="text-white/50">HP</div>
                     <div className="font-black text-[#4ade80]">
@@ -637,6 +728,13 @@ export function UpgradeShop({ progress, onUpdateProgress, onBack }: UpgradeShopP
                       <h2 className="text-sm font-black text-white">{hDef.name}</h2>
                       <span className="rounded bg-[#f5b935] px-1.5 py-0.5 text-[8px] font-black text-[#111]">
                         Lv.{hProg.level}/20
+                      </span>
+                      <span
+                        className={`rounded px-1.5 py-0.5 text-[8px] font-black uppercase ${
+                          ATTACK_STYLE_META[hDef.attackStyle].bgClass
+                        }`}
+                      >
+                        {ATTACK_STYLE_META[hDef.attackStyle].icon} {ATTACK_STYLE_META[hDef.attackStyle].shortTag}
                       </span>
                     </div>
                     <div className="text-[10px] font-bold text-[#ffd166]">

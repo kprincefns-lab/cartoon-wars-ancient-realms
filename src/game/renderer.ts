@@ -232,11 +232,77 @@ export function renderBattleCanvas(
       ctx.strokeStyle = pt.color;
       ctx.lineWidth = 2.5 * t;
       drawJaggedBolt(ctx, pt.x, pt.y, pt.tx, pt.ty);
-    } else if (pt.kind === "ember" || pt.kind === "frost" || pt.kind === "poison") {
+    } else if (pt.kind === "ember" || pt.kind === "frost" || pt.kind === "poison" || pt.kind === "heal") {
       ctx.fillStyle = pt.color;
       ctx.beginPath();
       ctx.arc(pt.x, pt.y, pt.size * t + 1, 0, Math.PI * 2);
       ctx.fill();
+    } else if (pt.kind === "slash_arc") {
+      const ang = pt.angle ?? 0;
+      ctx.translate(pt.x, pt.y);
+      ctx.rotate(ang);
+      ctx.strokeStyle = "#111111";
+      ctx.lineWidth = 9 * t + 2;
+      ctx.lineCap = "round";
+      ctx.beginPath();
+      ctx.arc(0, 0, pt.size * (1.05 - t * 0.25), -1.05, 1.05);
+      ctx.stroke();
+      ctx.strokeStyle = pt.color;
+      ctx.lineWidth = 5 * t + 1;
+      ctx.beginPath();
+      ctx.arc(0, 0, pt.size * (1.05 - t * 0.25), -1.02, 1.02);
+      ctx.stroke();
+    } else if (pt.kind === "pierce_line") {
+      const ang = pt.angle ?? 0;
+      const len = pt.size * (1.2 - t * 0.35);
+      ctx.translate(pt.x, pt.y);
+      ctx.rotate(ang);
+      ctx.fillStyle = "#111111";
+      ctx.beginPath();
+      ctx.moveTo(0, -5 * t);
+      ctx.lineTo(len + 12, 0);
+      ctx.lineTo(0, 5 * t);
+      ctx.closePath();
+      ctx.fill();
+      ctx.fillStyle = pt.color;
+      ctx.beginPath();
+      ctx.moveTo(4, -3 * t);
+      ctx.lineTo(len + 8, 0);
+      ctx.lineTo(4, 3 * t);
+      ctx.closePath();
+      ctx.fill();
+    } else if (pt.kind === "shield_wave") {
+      const ang = pt.angle ?? 0;
+      ctx.translate(pt.x, pt.y);
+      ctx.rotate(ang);
+      ctx.strokeStyle = "#111111";
+      ctx.lineWidth = 10 * t + 2;
+      ctx.lineCap = "round";
+      ctx.beginPath();
+      ctx.arc(-10, 0, pt.size * (1.15 - t * 0.35), -0.82, 0.82);
+      ctx.stroke();
+      ctx.strokeStyle = pt.color;
+      ctx.lineWidth = 5.5 * t + 1;
+      ctx.beginPath();
+      ctx.arc(-10, 0, pt.size * (1.15 - t * 0.35), -0.78, 0.78);
+      ctx.stroke();
+    } else if (pt.kind === "dust_cloud") {
+      const rad = pt.size * (1.4 - t * 0.5);
+      ctx.fillStyle = pt.color;
+      ctx.globalAlpha = t * 0.65;
+      ctx.beginPath();
+      ctx.arc(pt.x, pt.y, Math.max(2, rad), 0, Math.PI * 2);
+      ctx.fill();
+    } else if (pt.kind === "feather_burst") {
+      ctx.translate(pt.x, pt.y);
+      ctx.rotate((pt.angle ?? 0) + (1 - t) * 4);
+      ctx.fillStyle = pt.color;
+      ctx.strokeStyle = "#111111";
+      ctx.lineWidth = 1.4;
+      ctx.beginPath();
+      ctx.ellipse(0, 0, pt.size, pt.size * 0.4, 0, 0, Math.PI * 2);
+      ctx.fill();
+      ctx.stroke();
     } else {
       ctx.fillStyle = pt.color;
       ctx.fillRect(pt.x - pt.size * 0.5, pt.y - pt.size * 0.5, pt.size, pt.size);
@@ -455,7 +521,16 @@ function drawAimTrajectory(
 function drawEntity(ctx: CanvasRenderingContext2D, e: BattleEntity, playerSide: Side) {
   const img = assets.get(e.spriteKey);
   const isRight = e.side === "right";
-  const flip = isRight ? -1 : 1;
+  let flip = isRight ? -1 : 1;
+  if (e.kind === "hero" && e.manualControl) {
+    if (e.aimFiring && e.aimAngle !== undefined) {
+      flip = Math.cos(e.aimAngle) >= 0 ? 1 : -1;
+    } else if (e.moveX && Math.abs(e.moveX) > 0.12) {
+      flip = e.moveX >= 0 ? 1 : -1;
+    }
+  }
+  const diveY = e.diveOffsetY ?? 0;
+  const drawY = e.y + diveY;
 
   const slowFactor = e.slowTimer > 0 ? 0.65 : 1.0;
   const walkSpeed = (e.lane === "air" ? 4.5 : 10.5) * slowFactor;
@@ -547,13 +622,55 @@ function drawEntity(ctx: CanvasRenderingContext2D, e: BattleEntity, playerSide: 
     ctx.restore();
   }
 
+  // Hero Twin-Stick Directional Aiming Reticle / Arc
+  if (e.kind === "hero" && e.aimFiring && e.aimAngle !== undefined) {
+    const cx = e.x;
+    const cy = drawY - e.renderHeight * 0.52;
+    const a = e.aimAngle;
+    ctx.save();
+    ctx.translate(cx, cy);
+    ctx.rotate(a);
+    // Dashed directional sightline
+    ctx.strokeStyle = "rgba(255, 209, 102, 0.85)";
+    ctx.lineWidth = 2.5;
+    ctx.setLineDash([7, 6]);
+    ctx.beginPath();
+    ctx.moveTo(24, 0);
+    ctx.lineTo(106, 0);
+    ctx.stroke();
+    ctx.setLineDash([]);
+    // Crisp aiming chevron reticle
+    ctx.fillStyle = "#ffd166";
+    ctx.strokeStyle = "#111111";
+    ctx.lineWidth = 2.5;
+    ctx.beginPath();
+    ctx.moveTo(118, 0);
+    ctx.lineTo(98, -8);
+    ctx.lineTo(103, 0);
+    ctx.lineTo(98, 8);
+    ctx.closePath();
+    ctx.fill();
+    ctx.stroke();
+    // Subtle directional cone arc around Hero
+    ctx.strokeStyle = e.accentColor;
+    ctx.lineWidth = 3;
+    ctx.globalAlpha = 0.65;
+    ctx.beginPath();
+    ctx.arc(0, 0, 44, -0.45, 0.45);
+    ctx.stroke();
+    ctx.restore();
+  }
+
   // Sprite
   ctx.save();
-  ctx.translate(e.x, e.y - bob);
+  ctx.translate(e.x, drawY - bob);
   ctx.scale(flip * stretchX, stretchY);
   ctx.rotate(tilt);
 
-  if (e.hitFlash > 0) {
+  if ((e.dashTimer ?? 0) > 0) {
+    ctx.globalAlpha = 0.78;
+    ctx.filter = "brightness(1.45) saturate(1.4)";
+  } else if (e.hitFlash > 0) {
     ctx.filter = "brightness(2.6) contrast(1.2)";
   } else if (e.poisonStacks > 0) {
     ctx.filter = "hue-rotate(80deg) saturate(1.55) brightness(1.08)";
@@ -576,7 +693,7 @@ function drawEntity(ctx: CanvasRenderingContext2D, e: BattleEntity, playerSide: 
   const barW = e.kind === "hero" ? 48 : 32;
   const barH = e.kind === "hero" ? 6 : 4;
   const bx = e.x - barW * 0.5;
-  const by = e.y - drawH - bob - 11;
+  const by = drawY - drawH - bob - 11;
   const hpRatio = Math.max(0, e.hp / Math.max(1, e.maxHp));
 
   if (hpRatio < 0.999 || e.kind === "hero" || e.burnTimer > 0 || e.slowTimer > 0) {

@@ -14,9 +14,6 @@ import {
   Music,
   ZoomIn,
   ZoomOut,
-  ChevronLeft,
-  ChevronRight,
-  Swords,
   Camera,
   Smile,
   Flame,
@@ -24,6 +21,7 @@ import {
   Star,
 } from "lucide-react";
 import { FullscreenButton } from "@/components/FullscreenControls";
+import { TwinStickOverlay, TwinStickState } from "@/components/TwinStickOverlay";
 import { CampaignStageConfig } from "@/data/campaignStages";
 import { assets } from "@/game/assets";
 import { sfx } from "@/game/audio";
@@ -110,6 +108,9 @@ interface HudSnapshot {
   heroRespawnCd: number;
   heroManualMode: boolean;
   heroSkillCd: number;
+  heroHp: number;
+  heroMaxHp: number;
+  heroDashCd: number;
   winner: Side | null;
   warningBanner: string | null;
   activeBoss: { name: string; hp: number; maxHp: number; color: string } | null;
@@ -125,6 +126,16 @@ declare global {
       killAllAllies: () => void;
       grantMana: (amount: number) => void;
       triggerBossWave: () => void;
+      getHeroState: () => {
+        alive: boolean;
+        x: number;
+        y: number;
+        aimAngle: number;
+        aimFiring: boolean;
+        dashCd: number;
+        manualControl: boolean;
+      } | null;
+      spawnUnitDirect: (side: Side, unitId: UnitId, x?: number) => void;
       getState: () => {
         autoBowEnabled: boolean;
         autoBowCooling: boolean;
@@ -190,8 +201,16 @@ export function BattleView({
   } | null>(null);
 
   const heroDirRef = useRef<-1 | 0 | 1>(0);
+  const twinStickRef = useRef<TwinStickState>({
+    moveX: 0,
+    moveY: 0,
+    aimAngle: localSide === "left" ? 0 : Math.PI,
+    firing: false,
+  });
+  const lastTwinStickSendRef = useRef<number>(0);
 
   const [paused, setPaused] = useState(false);
+  const [heroControlActive, setHeroControlActive] = useState(mode === "hero_raid" || mode === "pvp_hero");
   const [aimMode, setAimMode] = useState(false);
   const [cameraMode, setCameraMode] = useState<CameraMode>("free");
   const [zoomUi, setZoomUi] = useState(1.0);
@@ -234,6 +253,9 @@ export function BattleView({
     heroRespawnCd: 0,
     heroManualMode: false,
     heroSkillCd: 0,
+    heroHp: 0,
+    heroMaxHp: 100,
+    heroDashCd: 0,
     winner: null,
     warningBanner: null,
     activeBoss: null,
@@ -356,6 +378,35 @@ export function BattleView({
       triggerBossWave: () => {
         engineRef.current?.triggerBossWaveNow();
       },
+      getHeroState: () => {
+        const eng = engineRef.current;
+        const h = eng?.entities.find((e) => e.side === localSide && e.kind === "hero");
+        if (!h) return null;
+        return {
+          alive: h.hp > 0,
+          x: Math.round(h.x),
+          y: Math.round(h.y),
+          aimAngle: Number((h.aimAngle ?? 0).toFixed(3)),
+          aimFiring: Boolean(h.aimFiring),
+          dashCd: Number((h.dashCd ?? 0).toFixed(2)),
+          manualControl: Boolean(h.manualControl),
+        };
+      },
+      spawnUnitDirect: (side: Side, unitId: UnitId, x?: number) => {
+        const eng = engineRef.current;
+        if (!eng) return;
+        const st = eng.getSide(side);
+        if (!st.loadout.deck.some((d) => d.id === unitId)) {
+          st.loadout = { ...st.loadout, deck: [...st.loadout.deck, { id: unitId, level: 5, tech: 2 }] };
+        }
+        st.mana = st.maxMana;
+        st.unitCooldowns[unitId] = 0;
+        eng.spawnUnit(side, unitId);
+        if (x !== undefined) {
+          const spawned = eng.entities[eng.entities.length - 1];
+          if (spawned) spawned.x = x;
+        }
+      },
       getState: () => {
         const eng = engineRef.current;
         const st = eng?.getSide(localSide);
@@ -405,6 +456,8 @@ export function BattleView({
         else if (msg.type === "CMD_SUMMON_HERO") eng.summonHero("right");
         else if (msg.type === "CMD_HERO_INPUT") {
           eng.setHeroControl("right", msg.moveDir, msg.attack, msg.skill, msg.autoMode);
+        } else if (msg.type === "HERO_TWIN_STICK") {
+          eng.setHeroTwinStick("right", msg);
         } else if (msg.type === "SEND_EMOTE") {
           eng.triggerEmote("right", msg.emote);
           peerManager.sendToGuest({ type: "EMOTE", side: "right", emote: msg.emote });
@@ -590,6 +643,9 @@ export function BattleView({
           heroRespawnCd: myState.heroRespawnCd,
           heroManualMode: myState.heroManualMode,
           heroSkillCd: myHero?.heroSkillCd ?? 0,
+          heroHp: myHero?.hp ?? 0,
+          heroMaxHp: myHero?.maxHp ?? myHeroDef.baseHp,
+          heroDashCd: myHero?.dashCd ?? 0,
           winner: eng.winner,
           warningBanner: eng.activeWarningBanner?.text ?? null,
           activeBoss: eng.getActiveBoss(),
@@ -695,6 +751,57 @@ export function BattleView({
       peerManager?.sendToHost({ type: "CMD_HERO_INPUT", moveDir, attack, skill, autoMode });
     } else {
       engineRef.current?.setHeroControl(localSide, moveDir, attack, skill, autoMode);
+    }
+  };
+
+  const dispatchTwinStick = useCallback(
+    (
+      stick: TwinStickState,
+      opts?: { dash?: boolean; skill?: boolean; autoMode?: boolean; immediate?: boolean }
+    ) => {
+      twinStickRef.current = stick;
+      const payload = {
+        moveX: stick.moveX,
+        moveY: stick.moveY,
+        aimAngle: stick.aimAngle,
+        firing: stick.firing,
+        dash: Boolean(opts?.dash),
+        skill: Boolean(opts?.skill),
+        autoMode: Boolean(opts?.autoMode),
+      };
+      if (isGuest) {
+        const now = performance.now();
+        if (opts?.immediate || opts?.dash || opts?.skill || now - lastTwinStickSendRef.current >= 42) {
+          lastTwinStickSendRef.current = now;
+          peerManager?.sendToHost({ type: "HERO_TWIN_STICK", ...payload });
+        }
+      } else {
+        engineRef.current?.setHeroTwinStick(localSide, payload);
+      }
+    },
+    [isGuest, localSide, peerManager]
+  );
+
+  const toggleHeroControlMode = () => {
+    sfx.unlock();
+    const next = !heroControlActive;
+    if (next) {
+      if (!hud.heroAlive && hud.heroRespawnCd <= 0) {
+        cmdSummonHero();
+      }
+      setHeroControlActive(true);
+      cameraModeRef.current = "hero";
+      setCameraMode("hero");
+      dispatchTwinStick(
+        { moveX: 0, moveY: 0, aimAngle: localSide === "left" ? 0 : Math.PI, firing: false },
+        { autoMode: false, immediate: true }
+      );
+    } else {
+      setHeroControlActive(false);
+      dispatchTwinStick(
+        { moveX: 0, moveY: 0, aimAngle: localSide === "left" ? 0 : Math.PI, firing: false },
+        { autoMode: true, immediate: true }
+      );
     }
   };
 
@@ -1181,140 +1288,146 @@ export function BattleView({
             ) : (
               <div className="flex items-center gap-1 rounded-xl border-2 border-[#111] bg-[#16120e]/92 p-0.5">
                 <button
-                  onClick={() => cmdHeroInput(0, false, false, hud.heroManualMode)}
-                  className={`rounded-lg px-1.5 py-1 text-[9px] font-black uppercase ${
-                    hud.heroManualMode ? "bg-[#f5b935] text-[#111]" : "bg-[#2a221c] text-white"
+                  data-testid="btn-toggle-hero-ctrl"
+                  onClick={toggleHeroControlMode}
+                  className={`ink-btn flex h-6 items-center gap-1 rounded-lg px-2 text-[9px] font-black uppercase ${
+                    heroControlActive ? "bg-[#f5b935] text-[#111]" : "bg-[#2563eb] text-white"
                   }`}
                 >
-                  {hud.heroManualMode ? "MANUAL" : "AUTO"}
+                  <Crown className="h-3 w-3" />
+                  {heroControlActive ? "TWIN-STICK ON" : "HERO CTRL"}
                 </button>
-                {hud.heroManualMode && (
-                  <>
-                    <button
-                      onPointerDown={() => cmdHeroInput(-1, false, false, false)}
-                      onPointerUp={() => cmdHeroInput(0, false, false, false)}
-                      onPointerLeave={() => cmdHeroInput(0, false, false, false)}
-                      className="ink-btn flex h-6 w-6 items-center justify-center rounded-lg bg-[#2e261f] text-white"
-                    >
-                      <ChevronLeft className="h-3.5 w-3.5" />
-                    </button>
-                    <button
-                      onPointerDown={() => cmdHeroInput(1, false, false, false)}
-                      onPointerUp={() => cmdHeroInput(0, false, false, false)}
-                      onPointerLeave={() => cmdHeroInput(0, false, false, false)}
-                      className="ink-btn flex h-6 w-6 items-center justify-center rounded-lg bg-[#2e261f] text-white"
-                    >
-                      <ChevronRight className="h-3.5 w-3.5" />
-                    </button>
-                    <button
-                      onClick={() => cmdHeroInput(heroDirRef.current, true, false, false)}
-                      className="ink-btn flex h-6 w-6 items-center justify-center rounded-lg bg-[#d93829] text-white"
-                    >
-                      <Swords className="h-3 w-3" />
-                    </button>
-                  </>
+                {!heroControlActive && (
+                  <button
+                    disabled={hud.heroSkillCd > 0}
+                    onClick={() => cmdHeroInput(heroDirRef.current, false, true, !hud.heroManualMode)}
+                    className="ink-btn flex h-6 items-center gap-1 rounded-lg bg-[#1ea87c] px-2 text-[9px] font-black text-[#111] disabled:opacity-45"
+                  >
+                    <Sparkles className="h-3 w-3" />
+                    {hud.heroSkillCd > 0 ? `${Math.ceil(hud.heroSkillCd)}s` : "SKILL"}
+                  </button>
                 )}
-                <button
-                  disabled={hud.heroSkillCd > 0}
-                  onClick={() => cmdHeroInput(heroDirRef.current, false, true, !hud.heroManualMode)}
-                  className="ink-btn flex h-6 items-center gap-1 rounded-lg bg-[#1ea87c] px-2 text-[9px] font-black text-[#111] disabled:opacity-45"
-                >
-                  <Sparkles className="h-3 w-3" />
-                  {hud.heroSkillCd > 0 ? `${Math.ceil(hud.heroSkillCd)}s` : "SKILL"}
-                </button>
               </div>
             )}
           </div>
         </div>
       </div>
 
-      {/* BOTTOM WAR COMMAND TRAY: Dedicated non-overlapping flex bar */}
-      <div className="pointer-events-auto relative z-20 flex h-[64px] sm:h-[70px] shrink-0 items-center justify-between gap-1.5 border-t-2 border-[#111] bg-[#14100d] px-2 py-1">
-        {/* Mana Booster Button */}
-        <button
-          data-testid="btn-mana-booster"
-          onClick={cmdUpgradeMana}
-          disabled={!canUpgradeMana}
-          className={`ink-btn flex h-full w-24 sm:w-28 shrink-0 flex-col justify-between rounded-xl px-2 py-1 text-left ${
-            canUpgradeMana
-              ? "bg-gradient-to-b from-[#38bdf8] to-[#0284c7] text-[#111]"
-              : "bg-[#1f2937] text-white/85"
-          }`}
-        >
-          <div className="flex items-center justify-between text-[10px] font-black">
-            <span>MANA LV.{hud.manaLevel}</span>
-            <span>+{hud.manaRegen}/s</span>
-          </div>
-          <div className="text-xs font-black leading-none">
-            {hud.mana} / {hud.maxMana}
-          </div>
-          <div className="text-[9px] font-extrabold uppercase opacity-90">
-            {hud.manaLevel < MANA_LEVELS.length ? `BOOST (${hud.manaUpgradeCost}M)` : "MAX LEVEL"}
-          </div>
-        </button>
+      {/* BOTTOM COMMAND BAR: Swaps cleanly between Unit Cards and True Twin-Stick Hero Control */}
+      {heroControlActive ? (
+        <TwinStickOverlay
+          heroName={myHeroDef.name}
+          heroHp={hud.heroHp}
+          heroMaxHp={hud.heroMaxHp}
+          heroAlive={hud.heroAlive}
+          heroRespawnCd={hud.heroRespawnCd}
+          heroSkillName={myHeroDef.skillName}
+          heroSkillCd={hud.heroSkillCd}
+          heroSkillMaxCd={myHeroDef.skillCooldown}
+          dashCd={hud.heroDashCd}
+          dashMaxCd={3.5}
+          defaultAimAngle={localSide === "left" ? 0 : Math.PI}
+          mana={hud.mana}
+          maxMana={hud.maxMana}
+          manaLevel={hud.manaLevel}
+          canUpgradeMana={canUpgradeMana}
+          manaUpgradeCost={hud.manaUpgradeCost}
+          onStickChange={(st) => dispatchTwinStick(st, { autoMode: false })}
+          onTriggerDash={() => dispatchTwinStick(twinStickRef.current, { dash: true, autoMode: false, immediate: true })}
+          onTriggerSkill={() =>
+            dispatchTwinStick(twinStickRef.current, { skill: true, autoMode: false, immediate: true })
+          }
+          onUpgradeMana={cmdUpgradeMana}
+          onSwitchToUnitCards={toggleHeroControlMode}
+        />
+      ) : (
+        <div className="pointer-events-auto relative z-20 flex h-[64px] sm:h-[70px] shrink-0 items-center justify-between gap-1.5 border-t-2 border-[#111] bg-[#14100d] px-2 py-1">
+          {/* Mana Booster Button */}
+          <button
+            data-testid="btn-mana-booster"
+            onClick={cmdUpgradeMana}
+            disabled={!canUpgradeMana}
+            className={`ink-btn flex h-full w-24 sm:w-28 shrink-0 flex-col justify-between rounded-xl px-2 py-1 text-left ${
+              canUpgradeMana
+                ? "bg-gradient-to-b from-[#38bdf8] to-[#0284c7] text-[#111]"
+                : "bg-[#1f2937] text-white/85"
+            }`}
+          >
+            <div className="flex items-center justify-between text-[10px] font-black">
+              <span>MANA LV.{hud.manaLevel}</span>
+              <span>+{hud.manaRegen}/s</span>
+            </div>
+            <div className="text-xs font-black leading-none">
+              {hud.mana} / {hud.maxMana}
+            </div>
+            <div className="text-[9px] font-extrabold uppercase opacity-90">
+              {hud.manaLevel < MANA_LEVELS.length ? `BOOST (${hud.manaUpgradeCost}M)` : "MAX LEVEL"}
+            </div>
+          </button>
 
-        {/* Unit Spawn Deck (6 Slots) */}
-        <div className="no-scrollbar flex h-full flex-1 items-center gap-1.5 overflow-x-auto">
-          {myLoadout.deck.map((entry, idx) => {
-            const def = UNITS[entry.id];
-            const cd = hud.unitCooldowns[entry.id] ?? 0;
-            const affordable = hud.mana >= def.manaCost && cd <= 0;
-            return (
-              <button
-                key={`${entry.id}-${idx}`}
-                data-testid={`btn-spawn-${entry.id}`}
-                onClick={() => cmdSpawnUnit(entry.id)}
-                disabled={!affordable}
-                className={`ink-btn relative flex h-full min-w-[60px] flex-1 flex-col items-center justify-between overflow-hidden rounded-xl px-1 py-0.5 ${
-                  affordable ? "bg-[#2a221b] hover:bg-[#382d23]" : "bg-[#181410] opacity-55"
-                }`}
-              >
-                {cd > 0 && (
-                  <div className="pointer-events-none absolute inset-0 flex items-center justify-center bg-black/65 text-xs font-black text-[#ffd166]">
-                    {cd.toFixed(1)}s
+          {/* Unit Spawn Deck (6 Slots) */}
+          <div className="no-scrollbar flex h-full flex-1 items-center gap-1.5 overflow-x-auto">
+            {myLoadout.deck.map((entry, idx) => {
+              const def = UNITS[entry.id];
+              const cd = hud.unitCooldowns[entry.id] ?? 0;
+              const affordable = hud.mana >= def.manaCost && cd <= 0;
+              return (
+                <button
+                  key={`${entry.id}-${idx}`}
+                  data-testid={`btn-spawn-${entry.id}`}
+                  onClick={() => cmdSpawnUnit(entry.id)}
+                  disabled={!affordable}
+                  className={`ink-btn relative flex h-full min-w-[60px] flex-1 flex-col items-center justify-between overflow-hidden rounded-xl px-1 py-0.5 ${
+                    affordable ? "bg-[#2a221b] hover:bg-[#382d23]" : "bg-[#181410] opacity-55"
+                  }`}
+                >
+                  {cd > 0 && (
+                    <div className="pointer-events-none absolute inset-0 flex items-center justify-center bg-black/65 text-xs font-black text-[#ffd166]">
+                      {cd.toFixed(1)}s
+                    </div>
+                  )}
+                  <img
+                    src={`/assets/sprites/${def.spriteKey}.png`}
+                    alt={def.names[entry.tech - 1]}
+                    className="h-8 sm:h-9 w-8 sm:w-9 object-contain"
+                  />
+                  <div className="flex w-full items-center justify-between px-0.5 text-[9px] font-black leading-none">
+                    <span className="truncate text-white/85">{def.names[0].split(" ")[0]}</span>
+                    <span className="text-[#38bdf8]">{def.manaCost}</span>
                   </div>
-                )}
-                <img
-                  src={`/assets/sprites/${def.spriteKey}.png`}
-                  alt={def.names[entry.tech - 1]}
-                  className="h-8 sm:h-9 w-8 sm:w-9 object-contain"
-                />
-                <div className="flex w-full items-center justify-between px-0.5 text-[9px] font-black leading-none">
-                  <span className="truncate text-white/85">{def.names[0].split(" ")[0]}</span>
-                  <span className="text-[#38bdf8]">{def.manaCost}</span>
-                </div>
-              </button>
-            );
-          })}
-        </div>
+                </button>
+              );
+            })}
+          </div>
 
-        {/* Active Battle Skills (3 Slots) */}
-        <div className="flex h-full shrink-0 items-center gap-1">
-          {myLoadout.skills.map((sid) => {
-            const sk = SKILLS[sid];
-            const cd = hud.skillCooldowns[sid] ?? 0;
-            const ready = cd <= 0 && hud.mana >= sk.manaCost;
-            return (
-              <button
-                key={sid}
-                data-testid={`btn-skill-${sid}`}
-                onClick={() => cmdCastSkill(sid)}
-                disabled={!ready}
-                title={`${sk.name} (${sk.manaCost} Mana)`}
-                className={`ink-btn relative flex h-full w-12 sm:w-16 flex-col items-center justify-center rounded-xl px-1 ${
-                  ready ? "bg-[#312419] hover:brightness-110" : "bg-[#171310] opacity-50"
-                }`}
-                style={{ borderColor: ready ? sk.color : "#111" }}
-              >
-                <span className="text-base sm:text-lg leading-none">{sk.icon}</span>
-                <span className="mt-0.5 text-[8px] font-black uppercase leading-none text-white">
-                  {cd > 0 ? `${Math.ceil(cd)}s` : `${sk.manaCost}M`}
-                </span>
-              </button>
-            );
-          })}
+          {/* Active Battle Skills (3 Slots) */}
+          <div className="flex h-full shrink-0 items-center gap-1">
+            {myLoadout.skills.map((sid) => {
+              const sk = SKILLS[sid];
+              const cd = hud.skillCooldowns[sid] ?? 0;
+              const ready = cd <= 0 && hud.mana >= sk.manaCost;
+              return (
+                <button
+                  key={sid}
+                  data-testid={`btn-skill-${sid}`}
+                  onClick={() => cmdCastSkill(sid)}
+                  disabled={!ready}
+                  title={`${sk.name} (${sk.manaCost} Mana)`}
+                  className={`ink-btn relative flex h-full w-12 sm:w-16 flex-col items-center justify-center rounded-xl px-1 ${
+                    ready ? "bg-[#312419] hover:brightness-110" : "bg-[#171310] opacity-50"
+                  }`}
+                  style={{ borderColor: ready ? sk.color : "#111" }}
+                >
+                  <span className="text-base sm:text-lg leading-none">{sk.icon}</span>
+                  <span className="mt-0.5 text-[8px] font-black uppercase leading-none text-white">
+                    {cd > 0 ? `${Math.ceil(cd)}s` : `${sk.manaCost}M`}
+                  </span>
+                </button>
+              );
+            })}
+          </div>
         </div>
-      </div>
+      )}
 
       {/* POST-MATCH SIDE-BY-SIDE BATTLE SUMMARY OVERLAY */}
       {hud.winner && (

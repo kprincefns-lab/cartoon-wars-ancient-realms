@@ -1,5 +1,6 @@
 import { CampaignStageConfig } from "@/data/campaignStages";
 import { CampaignAIDirector } from "@/engine/campaignAI";
+import { CombatContext, DamageFxOptions, executePhysicalAttack, spawnPhysicalAttackVfx } from "@/engine/combat";
 import { triggerHaptic } from "@/lib/device";
 import { sfx } from "./audio";
 import {
@@ -30,6 +31,7 @@ import {
   FloatingText,
   GameMode,
   MatchSummaryStats,
+  PhysicalAttackStyle,
   PlayerLoadout,
   Side,
   SideBattleState,
@@ -493,6 +495,14 @@ export class BattleEngine {
       accentColor: def.accentColor,
       manualControl: isManual,
       moveDir: 0,
+      moveX: 0,
+      moveY: 0,
+      aimAngle: side === "left" ? 0 : Math.PI,
+      aimFiring: false,
+      dashCd: 0,
+      dashTimer: 0,
+      dashDirX: 0,
+      dashDirY: 0,
     });
 
     this.pushText(spawnX, GROUND_Y - 105, `${def.name.toUpperCase()}!`, "#ffd166", 1.2);
@@ -511,10 +521,78 @@ export class BattleEngine {
     if (!hero) return;
     hero.manualControl = !autoMode;
     hero.moveDir = moveDir;
+    hero.moveX = moveDir;
+    hero.moveY = 0;
     if (triggerAttack && hero.attackCd <= 0) {
       this.performHeroManualAttack(hero);
     }
     if (triggerSkill && hero.heroSkillCd <= 0) {
+      this.performHeroSkill(hero);
+    }
+  }
+
+  setHeroTwinStick(
+    side: Side,
+    input: {
+      moveX: number;
+      moveY: number;
+      aimAngle: number;
+      firing: boolean;
+      dash: boolean;
+      skill: boolean;
+      autoMode: boolean;
+    }
+  ) {
+    if (this.winner || this.isGuestMirror) return;
+    const st = this.getSide(side);
+    st.heroManualMode = !input.autoMode;
+    const hero = this.entities.find((e) => e.side === side && e.kind === "hero");
+    if (!hero) return;
+
+    hero.manualControl = !input.autoMode;
+    const mag = Math.hypot(input.moveX, input.moveY);
+    const clampScale = mag > 1 ? 1 / mag : 1;
+    hero.moveX = Number.isFinite(input.moveX) ? input.moveX * clampScale : 0;
+    hero.moveY = Number.isFinite(input.moveY) ? input.moveY * clampScale : 0;
+    hero.moveDir = hero.moveX > 0.2 ? 1 : hero.moveX < -0.2 ? -1 : 0;
+    if (Number.isFinite(input.aimAngle)) {
+      hero.aimAngle = input.aimAngle;
+    }
+    hero.aimFiring = Boolean(input.firing);
+
+    // Dodge Roll / Invulnerability Dash
+    if (input.dash && (hero.dashCd ?? 0) <= 0) {
+      hero.dashCd = 3.5;
+      hero.dashTimer = 0.24;
+      hero.invulnTimer = Math.max(hero.invulnTimer, 0.34);
+      if (mag > 0.15) {
+        hero.dashDirX = hero.moveX / Math.max(0.01, Math.min(1, mag));
+        hero.dashDirY = hero.moveY / Math.max(0.01, Math.min(1, mag));
+      } else {
+        const a = hero.aimAngle ?? (side === "left" ? 0 : Math.PI);
+        hero.dashDirX = Math.cos(a) >= 0 ? 1 : -1;
+        hero.dashDirY = 0;
+      }
+      this.pushText(hero.x, hero.y - hero.renderHeight - 10, "DASH!", "#38bdf8", 0.95);
+      this.spawnRing(hero.x, hero.y - 34, "#38bdf8", 48);
+      for (let i = 0; i < 6; i++) {
+        this.particles.push({
+          x: hero.x + (Math.random() - 0.5) * 16,
+          y: hero.y - 8,
+          vx: -(hero.dashDirX ?? 1) * (60 + Math.random() * 60),
+          vy: -15 - Math.random() * 25,
+          size: 7 + Math.random() * 4,
+          color: "#e2e8f0",
+          life: 0.28,
+          maxLife: 0.28,
+          kind: "dust_cloud",
+        });
+      }
+      sfx.playSpawnPop();
+      triggerHaptic(14);
+    }
+
+    if (input.skill && hero.heroSkillCd <= 0) {
       this.performHeroSkill(hero);
     }
   }
@@ -830,6 +908,9 @@ export class BattleEngine {
       if (e.stunTimer > 0) e.stunTimer = Math.max(0, e.stunTimer - dt);
       if (e.invulnTimer > 0) e.invulnTimer = Math.max(0, e.invulnTimer - dt);
       if (e.heroSkillCd > 0) e.heroSkillCd = Math.max(0, e.heroSkillCd - dt);
+      if ((e.dashCd ?? 0) > 0) e.dashCd = Math.max(0, (e.dashCd ?? 0) - dt);
+      if ((e.dashTimer ?? 0) > 0) e.dashTimer = Math.max(0, (e.dashTimer ?? 0) - dt);
+      if ((e.diveOffsetY ?? 0) > 0) e.diveOffsetY = Math.max(0, (e.diveOffsetY ?? 0) - dt * 165);
 
       // Fire Burn DoT
       if (e.burnTimer > 0) {
@@ -969,15 +1050,40 @@ export class BattleEngine {
       }
 
       if (e.kind === "hero" && e.manualControl) {
-        const move = e.moveDir ?? 0;
-        if (move !== 0) {
-          e.x += move * e.speed * hasteMult * dt;
+        if ((e.dashTimer ?? 0) > 0) {
+          e.x += (e.dashDirX ?? 0) * e.speed * 3.05 * dt;
+          e.y += (e.dashDirY ?? 0) * e.speed * 1.15 * dt;
+          if (Math.random() < 0.7) {
+            this.particles.push({
+              x: e.x,
+              y: e.y - e.renderHeight * 0.45,
+              vx: -(e.dashDirX ?? 0) * 35,
+              vy: (Math.random() - 0.5) * 18,
+              size: 5,
+              color: "#38bdf8",
+              life: 0.2,
+              maxLife: 0.2,
+              kind: "spark",
+            });
+          }
+        } else {
+          const mx = e.moveX ?? (e.moveDir ?? 0);
+          const my = e.moveY ?? 0;
+          if (Math.abs(mx) > 0.04) {
+            e.x += mx * e.speed * hasteMult * dt;
+          }
+          if (Math.abs(my) > 0.04) {
+            e.y += my * e.speed * 0.55 * hasteMult * dt;
+          }
         }
-        const target = this.findNearestTarget(e);
-        if (target && e.attackCd <= 0 && move === 0) {
-          this.executeEntityAttack(e, target, hasteMult * frenzyMult);
-        }
+        // Keep Hero cleanly inside battlefield X bounds and walkable ground depth band Y
         e.x = Math.max(LEFT_CASTLE_X + 60, Math.min(RIGHT_CASTLE_X - 60, e.x));
+        e.y = Math.max(GROUND_Y - 28, Math.min(GROUND_Y + 24, e.y));
+
+        // Right-Thumb Directional Aim & Continuous Attack/Shoot
+        if (e.aimFiring && e.attackCd <= 0) {
+          this.performHeroTwinStickAttack(e, hasteMult * frenzyMult);
+        }
         continue;
       }
 
@@ -999,9 +1105,13 @@ export class BattleEngine {
         if (e.attackCd <= 0) {
           this.executeEntityAttack(e, target, hasteMult * frenzyMult);
         }
-        // Nubian Flame-Chariot keeps charging forward while firing twin incendiary arrows!
+        // Nubian Flame-Chariot keeps charging forward while firing twin incendiary arrows, and slams on first close contact!
         if (def?.fireWhileMoving && Math.abs(target.x - e.x) > 72) {
           e.x += dir * e.speed * 0.72 * hasteMult * dt;
+        } else if (def?.fireWhileMoving && !e.chargedFirstHit && Math.abs(target.x - e.x) <= 78 && target.lane === "ground") {
+          executePhysicalAttack(this.getCombatContext(), e, target, "trample_charge", Math.round(e.atk * 1.15), false, {
+            aoeRadius: 72,
+          });
         }
       } else if (distToCastle <= e.range + 12) {
         if (e.attackCd <= 0) {
@@ -1224,33 +1334,131 @@ export class BattleEngine {
       return;
     }
 
-    // Melee strike (Single, Trample/Golem AoE, Berserker Lifesteal, Jaguar Burn)
-    if (def?.aoeRadius) {
-      this.applyAoEDamage(attacker.side, target.x, target.y, def.aoeRadius, finalAtk, false, dir * 200, {
-        isCrit,
-        stun: attacker.unitId === "war_rhino" ? 0.45 : 0.3,
+    // 7 Distinct Physical Attack Types (Cleave, Pierce, Shield Bash, Ground-Slam, Flurry, Trample Charge, Aerial Dive)
+    const style: PhysicalAttackStyle =
+      def?.attackStyle ?? (attacker.heroId ? HEROES[attacker.heroId].attackStyle : "cleave");
+    executePhysicalAttack(this.getCombatContext(), attacker, target, style, finalAtk, isCrit, {
+      aoeRadius: def?.aoeRadius,
+      lifesteal: def?.lifesteal,
+      burnDps: attacker.heroId === "aztec_jaguar" ? 16 : 0,
+    });
+  }
+
+  private getCombatContext(): CombatContext {
+    return {
+      entities: this.entities,
+      pushParticle: (p) => {
+        if (this.particles.length > 210) this.particles.shift();
+        this.particles.push(p);
+      },
+      spawnRing: (x, y, c, r) => this.spawnRing(x, y, c, r),
+      spawnHitSparks: (x, y, c, n) => this.spawnHitSparks(x, y, c, n),
+      pushText: (x, y, t, c, s) => this.pushText(x, y, t, c, s),
+      addShake: (a) => this.addShake(a),
+      applyEntityDamage: (t, raw, side, kb, fx) => this.applyEntityDamage(t, raw, side, kb, fx),
+      applyAoEDamage: (side, cx, cy, r, dmg, hitAir, kb, fx) =>
+        this.applyAoEDamage(side, cx, cy, r, dmg, hitAir, kb, fx),
+      recordPhysicalEvent: (style, x, y, dir, color) =>
+        this.recordNetEvent({ t: "physical", x: Math.round(x), y: Math.round(y), tx: dir, c: color, v: style }),
+    };
+  }
+
+  private performHeroTwinStickAttack(hero: BattleEntity, hasteMult: number) {
+    if (!hero.heroId) return;
+    const hDef = HEROES[hero.heroId];
+    hero.attackCd = 1 / Math.max(0.35, hero.attackRate * hasteMult);
+    hero.attackAnim = 1.0;
+
+    const aimAngle = hero.aimAngle ?? (hero.side === "left" ? 0 : Math.PI);
+    const cosA = Math.cos(aimAngle);
+    const sinA = Math.sin(aimAngle);
+    const aimDir = cosA >= 0 ? 1 : -1;
+    const isCrit = Math.random() < hero.critChance;
+    const finalAtk = Math.round(hero.atk * (isCrit ? 1.5 : 1.0));
+    const startX = hero.x + cosA * 26;
+    const startY = hero.y - hero.renderHeight * 0.52 + sinA * 18;
+
+    const isRangedHero = hDef.attackStyle === "ranged";
+    const aimingUpwardAtAir = sinA < -0.32;
+
+    // Ranged heroes OR melee heroes aiming upward shoot directional anti-air projectiles along aimAngle!
+    if (isRangedHero || aimingUpwardAtAir) {
+      const projKind: BattleProjectile["kind"] =
+        hero.heroId === "mali_sage" || hero.heroId === "tlaloc_rain"
+          ? "orb"
+          : hero.heroId === "obsidian_gunner"
+          ? "bullet"
+          : "arrow";
+      const speed = projKind === "bullet" ? 720 : projKind === "orb" ? 640 : 620;
+      this.projectiles.push({
+        uid: this.nextUid++,
+        side: hero.side,
+        kind: projKind,
+        x: startX,
+        y: startY,
+        vx: cosA * speed,
+        vy: sinA * speed,
+        gravity: 0,
+        damage: aimingUpwardAtAir && !isRangedHero ? Math.round(finalAtk * 0.85) : finalAtk,
+        aoeRadius: hero.heroId === "mali_sage" ? 62 : 0,
+        targetAir: true,
+        pierce: hero.heroId === "obsidian_gunner" ? 2 : 1,
+        color: hero.accentColor,
+        life: 1.05,
+        hitIds: [],
+        slowDuration: hero.heroId === "tlaloc_rain" ? 2.2 : 0,
+        burnDps: hero.heroId === "aztec_jaguar" ? 14 : 0,
+        knockbackForce: isCrit ? 125 : 75,
       });
-      this.spawnRing(target.x, target.y - 12, attacker.accentColor, def.aoeRadius);
-      this.addShake(4.5);
-      sfx.playHeavySlam();
+      if (projKind === "bullet") sfx.playGunshot();
+      else if (projKind === "orb") sfx.playLightning();
+      else sfx.playBowTwang();
+      return;
+    }
+
+    // Directional melee combo along aimDir (hits enemies or enemy castle in front of aimed arc)
+    const reach = hero.range + 42;
+    const target = this.entities
+      .filter((o) => {
+        if (o.side === hero.side || o.hp <= 0) return false;
+        const dx = (o.x - hero.x) * aimDir;
+        const dy = Math.abs(o.y - hero.y);
+        return dx >= -22 && dx <= reach && dy <= (o.lane === "air" ? 140 : 75);
+      })
+      .sort((a, b) => Math.abs(a.x - hero.x) - Math.abs(b.x - hero.x))[0];
+
+    const enemyCastleFront =
+      hero.side === "left" ? RIGHT_CASTLE_X - CASTLE_FRONT_OFFSET : LEFT_CASTLE_X + CASTLE_FRONT_OFFSET;
+    const facingEnemyCastle = (hero.side === "left" && aimDir > 0) || (hero.side === "right" && aimDir < 0);
+
+    if (target) {
+      executePhysicalAttack(this.getCombatContext(), hero, target, hDef.attackStyle, finalAtk, isCrit, {
+        burnDps: hero.heroId === "aztec_jaguar" ? 16 : 0,
+        aimAngle,
+      });
+    } else if (facingEnemyCastle && Math.abs(enemyCastleFront - hero.x) <= reach + 18) {
+      spawnPhysicalAttackVfx(
+        (p) => this.particles.push(p),
+        (x, y, c, r) => this.spawnRing(x, y, c, r),
+        hDef.attackStyle,
+        hero.x,
+        hero.y,
+        aimDir,
+        hero.accentColor
+      );
+      this.executeCastleAttack(hero, hasteMult);
     } else {
-      const dealt = this.applyEntityDamage(target, finalAtk, attacker.side, dir * (isCrit ? 155 : 88), {
-        isCrit,
-        stun: isCrit ? 0.18 : 0,
-        burnDps: attacker.heroId === "aztec_jaguar" ? 16 : 0,
-      });
-      if (def?.lifesteal && dealt > 0) {
-        const heal = Math.max(2, Math.round(dealt * def.lifesteal));
-        attacker.hp = Math.min(attacker.maxHp, attacker.hp + heal);
-        this.pushText(attacker.x, attacker.y - attacker.renderHeight - 4, `+${heal}`, "#4ade80", 0.78);
-      }
-      if (attacker.unitId === "spearman" || attacker.unitId === "impi_wall" || attacker.heroId === "zulu_lion") {
-        sfx.playSpearThrust();
-      } else if (attacker.unitId === "shield_guard" || attacker.isBoss) {
-        sfx.playHeavySlam();
-      } else {
-        sfx.playSwordClash();
-      }
+      // Crisp directional open-air swing feedback so Twin-Stick attacks always feel responsive!
+      spawnPhysicalAttackVfx(
+        (p) => this.particles.push(p),
+        (x, y, c, r) => this.spawnRing(x, y, c, r),
+        hDef.attackStyle,
+        hero.x,
+        hero.y,
+        aimDir,
+        hero.accentColor
+      );
+      sfx.playSwordClash();
     }
   }
 
@@ -1398,7 +1606,7 @@ export class BattleEngine {
     damage: number,
     hitAir: boolean,
     knockbackVx: number,
-    fx?: { isCrit?: boolean; burnDps?: number; poisonDps?: number; slow?: number; stun?: number }
+    fx?: DamageFxOptions
   ) {
     for (const other of this.entities) {
       if (other.side === attackerSide || other.hp <= 0) continue;
@@ -1415,14 +1623,15 @@ export class BattleEngine {
     rawDamage: number,
     attackerSide: Side,
     knockbackVx: number,
-    fx?: { isCrit?: boolean; burnDps?: number; poisonDps?: number; slow?: number; stun?: number }
+    fx?: DamageFxOptions
   ): number {
     if (target.invulnTimer > 0) {
       this.pushText(target.x, target.y - target.renderHeight - 6, "AEGIS!", "#facc15", 0.85);
       return 0;
     }
 
-    const dmg = Math.max(1, Math.round(rawDamage * (1 - target.defReduction)));
+    const effectiveDr = target.defReduction * (1 - (fx?.armorPen ?? 0));
+    const dmg = Math.max(1, Math.round(rawDamage * (1 - effectiveDr)));
     target.hp -= dmg;
     target.hitFlash = 0.14;
     target.vx += knockbackVx * (1 - target.kbResist);
@@ -1444,7 +1653,10 @@ export class BattleEngine {
       this.pushText(target.x, target.y - target.renderHeight - 16, "SLOW!", "#2ee6c5", 0.82);
     }
     if (fx?.stun && fx.stun > 0 && target.kbResist < 0.85) {
-      target.stunTimer = Math.max(target.stunTimer, fx.stun * (1 - target.kbResist * 0.6));
+      target.stunTimer = Math.max(target.stunTimer, fx.stun * (1 - target.kbResist * 0.55));
+      if (fx.showStunText) {
+        this.pushText(target.x, target.y - target.renderHeight - 18, "STUN!", "#93c5fd", 0.94);
+      }
     }
 
     if (fx?.isCrit) {
@@ -1794,7 +2006,12 @@ export class BattleEngine {
           (e.slowTimer > 0 ? 2 : 0) |
           (e.stunTimer > 0 ? 4 : 0) |
           (e.poisonStacks > 0 ? 8 : 0) |
-          (e.invulnTimer > 0 ? 16 : 0),
+          (e.invulnTimer > 0 ? 16 : 0) |
+          ((e.dashTimer ?? 0) > 0 ? 32 : 0),
+        aim: e.kind === "hero" && e.aimAngle !== undefined ? Number(e.aimAngle.toFixed(2)) : undefined,
+        af: e.kind === "hero" ? (e.aimFiring ? 1 : 0) : undefined,
+        dc: e.kind === "hero" ? Number((e.dashCd ?? 0).toFixed(1)) : undefined,
+        dy: e.diveOffsetY && e.diveOffsetY > 1 ? Math.round(e.diveOffsetY) : undefined,
       })),
       projectiles: this.projectiles.map((p) => ({
         u: p.uid,
@@ -1869,6 +2086,11 @@ export class BattleEngine {
         existing.stunTimer = ce.st & 4 ? 1 : 0;
         existing.poisonStacks = ce.st & 8 ? 1 : 0;
         existing.invulnTimer = ce.st & 16 ? 1 : 0;
+        existing.dashTimer = ce.st & 32 ? 0.2 : 0;
+        if (ce.aim !== undefined) existing.aimAngle = ce.aim;
+        if (ce.af !== undefined) existing.aimFiring = ce.af === 1;
+        if (ce.dc !== undefined) existing.dashCd = ce.dc;
+        existing.diveOffsetY = ce.dy ?? 0;
         if (Math.abs(existing.x - ce.x) > 150) {
           existing.x = ce.x;
           existing.y = ce.y;
@@ -1916,6 +2138,11 @@ export class BattleEngine {
           invulnTimer: ce.st & 16 ? 1 : 0,
           heroSkillCd: ce.hs,
           heroSkillLevel: 1,
+          dashTimer: ce.st & 32 ? 0.2 : 0,
+          dashCd: ce.dc ?? 0,
+          aimAngle: ce.aim,
+          aimFiring: ce.af === 1,
+          diveOffsetY: ce.dy ?? 0,
           spriteKey: ce.sk,
           renderHeight: ce.rh,
           accentColor: ce.ac,
@@ -1969,6 +2196,16 @@ export class BattleEngine {
         this.pushText(ev.x, ev.y, "SOLAR OVERDRIVE! 2x MANA!", "#ff5c28", 1.45);
         sfx.playSuddenDeath();
         sfx.playMusic("intense");
+      } else if (ev.t === "physical" && ev.v) {
+        spawnPhysicalAttackVfx(
+          (p) => this.particles.push(p),
+          (x, y, c, r) => this.spawnRing(x, y, c, r),
+          ev.v as PhysicalAttackStyle,
+          ev.x,
+          ev.y,
+          ev.tx ?? 1,
+          ev.c || "#ffd166"
+        );
       }
     }
   }

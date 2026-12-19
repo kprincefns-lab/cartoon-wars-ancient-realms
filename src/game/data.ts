@@ -48,11 +48,21 @@ export const MANA_LEVELS: { level: number; maxMana: number; regen: number; upgra
 
 export const ARENAS: Record<
   ArenaId,
-  { id: ArenaId; name: string; subtitle: string; bgPath: string; groundTop: string; groundBottom: string; skyTint: string }
+  {
+    id: ArenaId;
+    name: string;
+    shortName: string;
+    subtitle: string;
+    bgPath: string;
+    groundTop: string;
+    groundBottom: string;
+    skyTint: string;
+  }
 > = {
   classic: {
     id: "classic",
     name: "Classic Cartoon Plains",
+    shortName: "Classic",
     subtitle: "Sketchbook hills & nostalgic Cartoon Wars battlefield",
     bgPath: "/assets/bg/bg_classic.jpg",
     groundTop: "#52a840",
@@ -62,6 +72,7 @@ export const ARENAS: Record<
   aztec: {
     id: "aztec",
     name: "Tenochtitlan Sun-Steppe",
+    shortName: "Aztec",
     subtitle: "Stepped pyramids, marigold dusk & obsidian trails",
     bgPath: "/assets/bg/bg_aztec.jpg",
     groundTop: "#c47d3b",
@@ -71,13 +82,117 @@ export const ARENAS: Record<
   african: {
     id: "african",
     name: "Great Zimbabwe Citadel",
+    shortName: "Savanna",
     subtitle: "Monolith stone walls & golden acacia savanna",
     bgPath: "/assets/bg/bg_african.jpg",
     groundTop: "#b88a3c",
     groundBottom: "#3d2817",
     skyTint: "#d99d43",
   },
+  meroe: {
+    id: "meroe",
+    name: "Meroë Nubian Starlight",
+    shortName: "Meroë",
+    subtitle: "Steep Kushite pyramids under crescent moon & Nile torches",
+    bgPath: "/assets/backgrounds/bg_meroe_starlight.png",
+    groundTop: "#c99b56",
+    groundBottom: "#2a1f16",
+    skyTint: "#162044",
+  },
+  chinampa: {
+    id: "chinampa",
+    name: "Emerald Chinampa Gardens",
+    shortName: "Chinampa",
+    subtitle: "Floating marigold islands, Aztec aqueduct & Popocatépetl",
+    bgPath: "/assets/backgrounds/bg_chinampa_canals.png",
+    groundTop: "#b9a684",
+    groundBottom: "#383024",
+    skyTint: "#88c2b9",
+  },
+  benin: {
+    id: "benin",
+    name: "Great Walls of Benin",
+    shortName: "Benin",
+    subtitle: "Towering bronze-plaqued ramparts under monsoon lightning",
+    bgPath: "/assets/backgrounds/bg_benin_monsoon.png",
+    groundTop: "#a65532",
+    groundBottom: "#361a10",
+    skyTint: "#2f414d",
+  },
+  caldera: {
+    id: "caldera",
+    name: "Obsidian Solar Caldera",
+    shortName: "Caldera",
+    subtitle: "Volcanic lava fissures, stepped obsidian shrines & golden eclipse",
+    bgPath: "/assets/backgrounds/bg_obsidian_caldera.png",
+    groundTop: "#544844",
+    groundBottom: "#1c1412",
+    skyTint: "#4a1f10",
+  },
 };
+
+export const ARENA_ORDER: ArenaId[] = [
+  "classic",
+  "aztec",
+  "african",
+  "meroe",
+  "chinampa",
+  "benin",
+  "caldera",
+];
+
+export interface EvolutionRow {
+  id: string;
+  title: string;
+  subtitle: string;
+  accent: string;
+  units: UnitId[];
+}
+
+export const EVOLUTION_ROWS: EvolutionRow[] = [
+  {
+    id: "attackers",
+    title: "Attackers & Berserkers",
+    subtitle: "Frontline cleave, lifesteal flurry & explosive sappers",
+    accent: "#ef4444",
+    units: ["swordsman", "berserker", "bomber"],
+  },
+  {
+    id: "archers",
+    title: "Archers & Gunners",
+    subtitle: "Anti-air volleys, stacking poison darts & rapid suppression",
+    accent: "#f59e0b",
+    units: ["archer", "blowgunner", "gunner"],
+  },
+  {
+    id: "tanks",
+    title: "Lancers & Heavy Tanks",
+    subtitle: "Armor-piercing spears, stun shield-walls & AoE earth-slammers",
+    accent: "#60a5fa",
+    units: ["spearman", "impi_wall", "shield_guard", "golem"],
+  },
+  {
+    id: "raiders",
+    title: "Raiders & Chargers",
+    subtitle: "Blazing assassins, fire chariots & frontline-breaking trample beasts",
+    accent: "#eab308",
+    units: ["assassin", "flame_chariot", "war_rhino"],
+  },
+  {
+    id: "casters",
+    title: "Shamans & Casters",
+    subtitle: "Haste war-drums, storm-caller AoE & 3-target chain lightning",
+    accent: "#38d6f5",
+    units: ["drummer", "wizard", "thunder_shaman"],
+  },
+  {
+    id: "sky",
+    title: "Sky Warriors & Air Beasts",
+    subtitle: "Dive-swoopers, sky healers, gunships & ultimate solar dragons",
+    accent: "#2dd4bf",
+    units: ["eagle_dancer", "angel", "aircraft", "sun_dragon"],
+  },
+];
 
 export const UNITS: Record<UnitId, UnitDefinition> = {
   swordsman: {
@@ -85,6 +200,7 @@ export const UNITS: Record<UnitId, UnitDefinition> = {
     names: ["Macuahuitl Blade", "Obsidian Slasher", "Sun-Jaguar Champion"],
     cultureTag: "Aztec",
     role: "Fast Melee",
+    attackStyle: "cleave",
     tags: ["GROUND", "FAST"],
     lane: "ground",
     manaCost: 35,
@@ -107,6 +223,7 @@ export const UNITS: Record<UnitId, UnitDefinition> = {
     names: ["Zulu Assegai", "Impi Shield-Lancer", "Royal Lion Phalanx"],
     cultureTag: "Zulu",
     role: "Reach Melee",
+    attackStyle: "pierce",
     tags: ["GROUND", "REACH"],
     lane: "ground",
     manaCost: 55,
@@ -129,6 +246,7 @@ export const UNITS: Record<UnitId, UnitDefinition> = {
     names: ["Nubian Bowman", "Kushite Deadeye", "Golden Sun-Archer"],
     cultureTag: "Kushite",
     role: "Anti-Air Ranged",
+    attackStyle: "ranged",
     tags: ["GROUND", "ANTI-AIR"],
     lane: "ground",
     manaCost: 65,
@@ -152,6 +270,7 @@ export const UNITS: Record<UnitId, UnitDefinition> = {
     names: ["Benin Bronze Guard", "Brass Juggernaut", "Oba's Aegis"],
     cultureTag: "Benin",
     role: "Heavy Tank",
+    attackStyle: "shield_bash",
     tags: ["GROUND", "TANK"],
     lane: "ground",
     manaCost: 110,
@@ -174,6 +293,7 @@ export const UNITS: Record<UnitId, UnitDefinition> = {
     names: ["Zulu Impi Shield-Wall", "Bull-Horn Phalanx", "Shaka Iron-Wall"],
     cultureTag: "Zulu",
     role: "Low-Cost Frontline Tank",
+    attackStyle: "shield_bash",
     tags: ["GROUND", "TANK"],
     lane: "ground",
     manaCost: 75,
@@ -197,6 +317,7 @@ export const UNITS: Record<UnitId, UnitDefinition> = {
     names: ["Aztec Blowgun Poisoner", "Jade Dart-Stalker", "Venom-Serpent Scout"],
     cultureTag: "Aztec",
     role: "Stacking Poison Ranged",
+    attackStyle: "ranged",
     tags: ["GROUND", "ANTI-AIR", "POISON"],
     lane: "ground",
     manaCost: 85,
@@ -221,6 +342,7 @@ export const UNITS: Record<UnitId, UnitDefinition> = {
     names: ["Shadow Jaguar", "Tezcatlipoca Stalker", "Eclipse Phantom"],
     cultureTag: "Aztec",
     role: "Speed Assassin",
+    attackStyle: "flurry",
     tags: ["GROUND", "FAST", "CRIT"],
     lane: "ground",
     manaCost: 95,
@@ -243,6 +365,7 @@ export const UNITS: Record<UnitId, UnitDefinition> = {
     names: ["Eagle Sky-Dancer", "Cuāuhtli Talon-Knight", "Solar Sky-Raptor"],
     cultureTag: "Aztec",
     role: "Fast Air-Melee Diver",
+    attackStyle: "aerial_dive",
     tags: ["AIR", "ANTI-AIR", "FAST"],
     lane: "air",
     manaCost: 115,
@@ -265,6 +388,7 @@ export const UNITS: Record<UnitId, UnitDefinition> = {
     names: ["Talking-Drum Herald", "War-Chant Griot", "Spirit Drummer"],
     cultureTag: "West African",
     role: "Haste Aura Support",
+    attackStyle: "ranged",
     tags: ["GROUND", "SUPPORT"],
     lane: "ground",
     manaCost: 120,
@@ -289,6 +413,7 @@ export const UNITS: Record<UnitId, UnitDefinition> = {
     names: ["Obsidian Berserker", "Blood-Sun Twin-Blade", "Eclipse Ravager"],
     cultureTag: "Aztec",
     role: "Lifesteal Frenzy Melee",
+    attackStyle: "flurry",
     tags: ["GROUND", "LIFESTEAL", "CRIT"],
     lane: "ground",
     manaCost: 130,
@@ -313,6 +438,7 @@ export const UNITS: Record<UnitId, UnitDefinition> = {
     names: ["Obsidian Blaster", "Solar Flintlock", "Ashanti Marksman"],
     cultureTag: "Ashanti",
     role: "Rapid Ranged",
+    attackStyle: "ranged",
     tags: ["GROUND", "ANTI-AIR"],
     lane: "ground",
     manaCost: 135,
@@ -336,6 +462,7 @@ export const UNITS: Record<UnitId, UnitDefinition> = {
     names: ["Sun-Pot Sapper", "Cinder-Mask Runner", "Solar Supernova"],
     cultureTag: "Aztec",
     role: "Explosive AoE",
+    attackStyle: "ground_slam",
     tags: ["GROUND", "AOE", "FAST"],
     lane: "ground",
     manaCost: 145,
@@ -360,6 +487,7 @@ export const UNITS: Record<UnitId, UnitDefinition> = {
     names: ["Yoruba Thunder-Shaman", "Shango Storm-Priest", "Oya Sky-Sovereign"],
     cultureTag: "Yoruba",
     role: "3-Target Chain Stun",
+    attackStyle: "ranged",
     tags: ["GROUND", "ANTI-AIR", "STUN"],
     lane: "ground",
     manaCost: 165,
@@ -384,6 +512,7 @@ export const UNITS: Record<UnitId, UnitDefinition> = {
     names: ["Griot Storm-Caller", "Timbuktu Arcanist", "Thunder Sovereign"],
     cultureTag: "Mali",
     role: "AoE Mage",
+    attackStyle: "ranged",
     tags: ["GROUND", "ANTI-AIR", "AOE"],
     lane: "ground",
     manaCost: 175,
@@ -408,6 +537,7 @@ export const UNITS: Record<UnitId, UnitDefinition> = {
     names: ["Nubian Flame-Chariot", "Kushite Sun-Chariot", "Solar War-Quadriga"],
     cultureTag: "Kushite",
     role: "Charging Fire Skirmisher",
+    attackStyle: "trample_charge",
     tags: ["GROUND", "FAST", "ANTI-AIR", "BURN"],
     lane: "ground",
     manaCost: 190,
@@ -432,6 +562,7 @@ export const UNITS: Record<UnitId, UnitDefinition> = {
     names: ["Quetzal Sun-Wing", "Feathered Seraph", "Dawn Sky-Guardian"],
     cultureTag: "Aztec",
     role: "Air Healer/Strike",
+    attackStyle: "ranged",
     tags: ["AIR", "ANTI-AIR", "HEAL"],
     lane: "air",
     manaCost: 215,
@@ -456,6 +587,7 @@ export const UNITS: Record<UnitId, UnitDefinition> = {
     names: ["Malian War-Rhino", "Gold-Horn Charger", "Savanna Juggernaut"],
     cultureTag: "Mali",
     role: "Trample Siege Tank",
+    attackStyle: "trample_charge",
     tags: ["GROUND", "TANK", "AOE"],
     lane: "ground",
     manaCost: 235,
@@ -479,6 +611,7 @@ export const UNITS: Record<UnitId, UnitDefinition> = {
     names: ["Olmec Basalt Golem", "Jade Monolith", "Teotihuacan Colossus"],
     cultureTag: "Olmec",
     role: "Siege Titan",
+    attackStyle: "ground_slam",
     tags: ["GROUND", "TANK", "AOE"],
     lane: "ground",
     manaCost: 260,
@@ -502,6 +635,7 @@ export const UNITS: Record<UnitId, UnitDefinition> = {
     names: ["Mali Wind-Glider", "Golden Sky-Hawk", "Sun-Chariot Gunship"],
     cultureTag: "Mali",
     role: "Air Superiority",
+    attackStyle: "ranged",
     tags: ["AIR", "ANTI-AIR", "AOE"],
     lane: "air",
     manaCost: 285,
@@ -526,6 +660,7 @@ export const UNITS: Record<UnitId, UnitDefinition> = {
     names: ["Quetzal Sun-Dragon", "Feathered Solar Wyrm", "Kukulkan Dawn-Emperor"],
     cultureTag: "Aztec",
     role: "Ultimate Air Siege Boss",
+    attackStyle: "ranged",
     tags: ["AIR", "BOSS", "AOE", "BURN"],
     lane: "air",
     manaCost: 360,
@@ -577,6 +712,7 @@ export const HEROES: Record<HeroId, HeroDefinition> = {
     name: "Captain J Classic",
     title: "Cartoon Wars Legend",
     cultureTag: "Classic",
+    attackStyle: "cleave",
     description: "Iconic ink stickman blade-master with balanced speed and deadly cleave.",
     passiveName: "Ink Reflexes",
     passiveDesc: "+10% Crit Chance & +10% Move Speed in combat.",
@@ -599,6 +735,7 @@ export const HEROES: Record<HeroId, HeroDefinition> = {
     name: "Tonatiuh Jaguar-Blade",
     title: "Sun-Fang Champion",
     cultureTag: "Aztec",
+    attackStyle: "cleave",
     description: "Blazing obsidian macuahuitl duelist with explosive dash strikes.",
     passiveName: "Solar Fury",
     passiveDesc: "Strikes ignite enemies for bonus burn damage.",
@@ -621,6 +758,7 @@ export const HEROES: Record<HeroId, HeroDefinition> = {
     name: "Shaka Lion-Spear",
     title: "Royal Impi Vanguard",
     cultureTag: "Zulu",
+    attackStyle: "pierce",
     description: "Unbreakable shield-bearer with colossal health and piercing royal spear.",
     passiveName: "Lion Heart",
     passiveDesc: "+15% natural damage reduction & strong knockback immunity.",
@@ -643,6 +781,7 @@ export const HEROES: Record<HeroId, HeroDefinition> = {
     name: "Amina Solar-Gunner",
     title: "Warrior Queen Marksman",
     cultureTag: "Hausa-Kush",
+    attackStyle: "ranged",
     description: "Long-range anti-air sharpshooter firing piercing solar-obsidian rounds.",
     passiveName: "Eagle Sight",
     passiveDesc: "Piercing shots deal +20% bonus damage to flying air units.",
@@ -665,6 +804,7 @@ export const HEROES: Record<HeroId, HeroDefinition> = {
     name: "Mansa Storm-Sage",
     title: "Timbuktu Archmage",
     cultureTag: "Mali",
+    attackStyle: "ranged",
     description: "Floating mystic wielding chain lightning and devastating sky-strikes.",
     passiveName: "Arcane Conduit",
     passiveDesc: "Basic staff blasts splash nearby foes with lightning.",
@@ -687,6 +827,7 @@ export const HEROES: Record<HeroId, HeroDefinition> = {
     name: "King Mansa Gold-Guard",
     title: "Sovereign of Golden Empire",
     cultureTag: "Mali",
+    attackStyle: "ground_slam",
     description: "Regal tank & economy champion empowering your treasury while anchoring the frontline.",
     passiveName: "Golden Treasury Aura",
     passiveDesc: "+15% Gold drop bonus (+3%/Skill Lv) on kills near Hero.",
@@ -709,6 +850,7 @@ export const HEROES: Record<HeroId, HeroDefinition> = {
     name: "Tlaloc Rain-Caller",
     title: "Aztec Storm Sovereign",
     cultureTag: "Aztec",
+    attackStyle: "ranged",
     description: "Mystic rain-deity slowing enemy legions with mist and devastating monsoon strikes.",
     passiveName: "Monsoon Mist Aura",
     passiveDesc: "Continuously chills & slows nearby enemies by 25%.",
