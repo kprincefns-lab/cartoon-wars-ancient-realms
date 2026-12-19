@@ -1,0 +1,67 @@
+@import "tailwindcss";
+
+:root {
+  --bg-obsidian: #0d0b09;
+  --gold-sun: #f5b935;
+  --jade-quetzal: #1ea87c;
+  --crimson-war: #d93829;
+  --parchment: #f4ead5;
+  --ink-black: #111111;
+}
+
+* {
+  box-sizing: border-box;
+  -webkit-tap-highlight-color: transparent;
+  user-select: none;
+  -webkit-user-select: none;
+}
+
+html,
+body {
+  margin: 0;
+  padding: 0;
+  width: 100%;
+  height: 100%;
+  overflow: hidden;
+  background-color: var(--bg-obsidian);
+  color: var(--parchment);
+  font-family: "Trebuchet MS", "Segoe UI", system-ui, -apple-system, sans-serif;
+  touch-action: none;
+}
+
+/* Custom crisp comic ink border helper */
+.ink-panel {
+  border: 3px solid #111111;
+  box-shadow: 0 4px 0 #111111;
+}
+
+.ink-btn {
+  border: 2.5px solid #111111;
+  box-shadow: 0 3px 0 #111111;
+  transition: transform 60ms ease, box-shadow 60ms ease;
+}
+
+.ink-btn:active:not(:disabled) {
+  transform: translateY(2px);
+  box-shadow: 0 1px 0 #111111;
+}
+
+/* Portrait phone lock overlay (only on touch/narrow portrait screens < 640px tall-oriented) */
+@media (orientation: portrait) and (max-width: 767px) {
+  .portrait-rotate-overlay {
+    display: flex !important;
+  }
+}
+
+.portrait-rotate-overlay {
+  display: none;
+}
+
+/* Hide scrollbars cleanly in upgrade shop / horizontal trays */
+.no-scrollbar::-webkit-scrollbar {
+  display: none;
+}
+.no-scrollbar {
+  -ms-overflow-style: none;
+  scrollbar-width: none;
+}
