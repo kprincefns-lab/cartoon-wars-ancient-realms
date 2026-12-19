@@ -178,6 +178,7 @@ export function BattleView({
   const [summaryStats, setSummaryStats] = useState<MatchSummaryStats | null>(null);
   const [matchKey, setMatchKey] = useState(0);
   const [rematchRequested, setRematchRequested] = useState(false);
+  const [netLostMsg, setNetLostMsg] = useState<string | null>(null);
 
   const myLoadout = localSide === "left" ? leftLoadout : rightLoadout;
   const myHeroDef = HEROES[myLoadout.hero.id];
@@ -300,6 +301,13 @@ export function BattleView({
     if (!isPvP || !peerManager) return;
 
     peerManager.setEvents({
+      onStatusChange: (st, detail) => {
+        if (st === "disconnected" || st === "error") {
+          setNetLostMsg(detail || "Opponent disconnected from match.");
+        } else if (st === "connected") {
+          setNetLostMsg(null);
+        }
+      },
       onClientMessage: (msg) => {
         const eng = engineRef.current;
         if (!eng || !isHost) return;
@@ -892,6 +900,22 @@ export function BattleView({
             </div>
           </div>
         </div>
+
+        {/* OPPONENT DISCONNECTED BANNER (PvP) */}
+        {isPvP && netLostMsg && !hud.winner && (
+          <div className="pointer-events-auto absolute left-1/2 top-1/2 z-40 -translate-x-1/2 -translate-y-1/2">
+            <div className="ink-panel flex flex-col items-center gap-2 rounded-2xl bg-[#1c1511]/95 px-5 py-4 text-center">
+              <div className="text-sm font-black uppercase text-[#ef4444]">Connection Lost</div>
+              <p className="max-w-xs text-xs text-[#e6dac3]/85">{netLostMsg}</p>
+              <button
+                onClick={onExit}
+                className="ink-btn rounded-xl bg-[#f5b935] px-4 py-1.5 text-xs font-black uppercase text-[#111]"
+              >
+                RETURN TO MENU
+              </button>
+            </div>
+          </div>
+        )}
 
         {/* SUDDEN DEATH ("SOLAR OVERDRIVE") BANNER */}
         {hud.suddenDeath && (

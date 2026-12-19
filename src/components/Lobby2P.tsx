@@ -2,7 +2,7 @@
 
 import { useEffect, useState } from "react";
 import { QRCodeSVG } from "qrcode.react";
-import { ArrowLeft, Copy, Check, Wifi, Swords, Scale, Flame, Users, Loader2 } from "lucide-react";
+import { ArrowLeft, Copy, Check, Wifi, Swords, Scale, Flame, Users, Loader2, RefreshCw } from "lucide-react";
 import { ARENAS, buildLoadout } from "@/game/data";
 import { ArenaId, FairnessMode, HostMessage, PlayerLoadout, PlayerProgress } from "@/game/types";
 import { PeerConnectionStatus, WebRTCPeerManager } from "@/net/peerManager";
@@ -45,6 +45,7 @@ export function Lobby2P({
   const [guestLoadout, setGuestLoadout] = useState<PlayerLoadout | null>(null);
   const [guestReady, setGuestReady] = useState(false);
   const [hostName, setHostName] = useState(progress.playerName || "Host");
+  const [lobbySynced, setLobbySynced] = useState(false);
   const [copiedUrl, setCopiedUrl] = useState(false);
   const [rtt, setRtt] = useState<number | null>(null);
 
@@ -80,12 +81,23 @@ export function Lobby2P({
       onStatusChange: (st, detail) => {
         setStatus(st);
         if (detail) setStatusDetail(detail);
-        if (st === "connected" && peerManager.getRole() === "guest") {
-          peerManager.sendToHost({
-            type: "HELLO",
-            name: progress.playerName || "Player 2",
-            loadout: buildLoadout(progress, "unlocked"),
-          });
+        if (st === "connected") {
+          if (peerManager.getRole() === "guest") {
+            peerManager.sendToHost({
+              type: "HELLO",
+              name: progress.playerName || "Player 2",
+              loadout: buildLoadout(progress, "unlocked"),
+            });
+          } else if (peerManager.getRole() === "host") {
+            // Proactively push current lobby state immediately when Guest opens tunnel
+            broadcastLobby(arena, fairness, matchMode, opponentName || undefined, guestReady);
+          }
+        } else if (st === "waiting" || st === "disconnected" || st === "error") {
+          setLobbySynced(false);
+          if (peerManager.getRole() === "host" && st === "waiting") {
+            setOpponentName(null);
+            setGuestReady(false);
+          }
         }
       },
       onRttUpdate: (ms) => setRtt(ms),
@@ -102,6 +114,7 @@ export function Lobby2P({
       },
       onHostMessage: (msg: HostMessage) => {
         if (msg.type === "LOBBY_STATE") {
+          setLobbySynced(true);
           setRoomCode(msg.roomCode);
           setArena(msg.arena);
           setFairness(msg.fairness);
@@ -120,7 +133,22 @@ export function Lobby2P({
         }
       },
     });
-  }, [peerManager, progress, arena, fairness, matchMode, onStartPvPMatch]);
+  }, [peerManager, progress, arena, fairness, matchMode, opponentName, guestReady, onStartPvPMatch]);
+
+  // Repeat Guest HELLO every 1.2s until Host confirms LOBBY_STATE (eliminates handshake races!)
+  useEffect(() => {
+    if (role !== "guest" || status !== "connected" || lobbySynced) return;
+    const iv = setInterval(() => {
+      if (peerManager.isConnected()) {
+        peerManager.sendToHost({
+          type: "HELLO",
+          name: progress.playerName || "Player 2",
+          loadout: buildLoadout(progress, "unlocked"),
+        });
+      }
+    }, 1200);
+    return () => clearInterval(iv);
+  }, [role, status, lobbySynced, peerManager, progress]);
 
   // Auto-host or auto-join on mount
   useEffect(() => {
@@ -179,8 +207,12 @@ export function Lobby2P({
   };
 
   const handleJoinManual = async () => {
-    const clean = joinInput.trim().toUpperCase();
+    let raw = joinInput.trim();
+    const match = raw.match(/[?&]join=([A-Za-z0-9]+)/i);
+    if (match) raw = match[1];
+    const clean = raw.toUpperCase().replace(/[^A-Z0-9]/g, "");
     if (clean.length < 4) return;
+    setJoinInput(clean);
     setRole("guest");
     setRoomCode(clean);
     try {
@@ -321,9 +353,9 @@ export function Lobby2P({
                 className="my-1 flex items-center justify-center rounded-xl border-2 border-[#111] bg-white p-2 shadow-lg"
               >
                 {joinUrl ? (
-                  <QRCodeSVG value={joinUrl} size={112} level="M" includeMargin={false} />
+                  <QRCodeSVG value={joinUrl} size={126} level="M" includeMargin={false} />
                 ) : (
-                  <div className="flex h-[112px] w-[112px] items-center justify-center text-xs font-bold text-[#111]">
+                  <div className="flex h-[126px] w-[126px] items-center justify-center text-xs font-bold text-[#111]">
                     Generating QR...
                   </div>
                 )}
@@ -338,6 +370,15 @@ export function Lobby2P({
                   >
                     {roomCode || "......"}
                   </span>
+                  {(status === "error" || status === "disconnected") && (
+                    <button
+                      data-testid="btn-retry-host"
+                      onClick={handleSwitchToHost}
+                      className="ink-btn flex items-center gap-1 rounded-lg bg-[#f5b935] px-2 py-1 text-[10px] font-black text-[#111]"
+                    >
+                      <RefreshCw className="h-3 w-3" /> RETRY
+                    </button>
+                  )}
                 </div>
                 <button
                   data-testid="btn-copy-join-url"
@@ -376,7 +417,16 @@ export function Lobby2P({
                   JOIN
                 </button>
               </div>
-              <p className="text-xs text-[#e6dac3]/75">{statusDetail}</p>
+              <p className="text-xs text-[#e6dac3]/80 leading-snug">{statusDetail}</p>
+              {(status === "error" || status === "disconnected") && (joinInput || roomCode) && (
+                <button
+                  data-testid="btn-retry-join"
+                  onClick={() => handleJoinManual()}
+                  className="ink-btn flex items-center gap-1.5 rounded-xl bg-[#f5b935] px-4 py-2 text-xs font-black uppercase text-[#111]"
+                >
+                  <RefreshCw className="h-3.5 w-3.5" /> RETRY CONNECTION
+                </button>
+              )}
             </div>
           )}
         </div>
