@@ -153,7 +153,7 @@ export function MainMenu({
       </header>
 
       {/* Main Content Split */}
-      <main className="relative z-10 mx-auto flex w-full max-w-5xl flex-1 items-center justify-between gap-4 px-5 py-1">
+      <main className="no-scrollbar relative z-10 mx-auto flex min-h-0 w-full max-w-5xl flex-1 items-center justify-between gap-3 overflow-y-auto px-4 py-1">
         {/* Left Title & Hero Showcase */}
         <div className="flex max-w-md flex-col gap-2.5">
           <div className="inline-flex w-fit items-center gap-1.5 rounded-full border-2 border-[#111] bg-[#1ea87c] px-2.5 py-0.5 text-[10px] font-black uppercase tracking-widest text-[#111]">

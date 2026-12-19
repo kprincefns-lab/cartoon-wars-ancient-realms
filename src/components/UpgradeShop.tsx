@@ -240,7 +240,7 @@ export function UpgradeShop({ progress, onUpdateProgress, onBack }: UpgradeShopP
       </header>
 
       {/* Main Tab Body */}
-      <div className="flex-1 overflow-hidden p-3">
+      <div className="min-h-0 flex-1 overflow-hidden p-2.5">
         {/* UNITS TAB */}
         {tab === "units" && (
           <div className="grid h-full grid-cols-12 gap-3">

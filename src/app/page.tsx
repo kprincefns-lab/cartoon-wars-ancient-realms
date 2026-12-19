@@ -160,14 +160,14 @@ export default function HomePage() {
 
   if (!hydrated) {
     return (
-      <div className="flex h-screen w-screen items-center justify-center bg-[#0d0b09] text-sm font-black tracking-widest text-[#f5b935]">
+      <div className="app-viewport flex items-center justify-center bg-[#0d0b09] text-sm font-black tracking-widest text-[#f5b935]">
         LOADING ANCIENT REALMS...
       </div>
     );
   }
 
   return (
-    <div className="relative h-screen w-screen overflow-hidden bg-[#0d0b09]">
+    <div className="app-viewport bg-[#0d0b09]">
       <PortraitGuard />
 
       {screen === "menu" && (

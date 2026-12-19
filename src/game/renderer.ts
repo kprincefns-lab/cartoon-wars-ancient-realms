@@ -51,10 +51,10 @@ export function renderBattleCanvas(
     ctx.fillRect(0, 0, cssWidth, cssHeight);
   }
 
-  // Enter World Coordinate Space
+  // Enter World Coordinate Space (anchor ground cleanly near bottom even when zoomed)
   ctx.scale(baseScale, baseScale);
   const verticalOffset = (cssHeight / baseScale) - WORLD_HEIGHT;
-  ctx.translate(-camX, verticalOffset * 0.6);
+  ctx.translate(-camX, verticalOffset * 0.92);
 
   // 2. Subtle Ground Depth Accent (preserves the painted arena floor strip underneath)
   const gGrad = ctx.createLinearGradient(0, GROUND_Y - 6, 0, WORLD_HEIGHT + 90);
@@ -277,11 +277,11 @@ function drawCastle(ctx: CanvasRenderingContext2D, engine: BattleEngine, side: S
   ctx.stroke();
   ctx.restore();
 
-  // Castle HP Bar floating cleanly above
-  const barW = 132;
-  const barH = 14;
+  // Castle HP Bar neatly anchored on the foreground terrace below the castle gate (never overlaps top HUD)
+  const barW = 128;
+  const barH = 13;
   const bx = cx - barW * 0.5;
-  const by = GROUND_Y - drawH - 28;
+  const by = GROUND_Y + 14;
   const ratio = Math.max(0, st.castleHp / Math.max(1, st.castleMaxHp));
 
   ctx.save();

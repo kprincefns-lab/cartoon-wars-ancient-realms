@@ -442,7 +442,7 @@ export function BattleView({
     const scale = (rect.height / WORLD_HEIGHT) * zoomRef.current;
     const verticalOffset = rect.height / scale - WORLD_HEIGHT;
     const wx = (clientX - rect.left) / scale + cameraXRef.current;
-    const wy = (clientY - rect.top) / scale - verticalOffset * 0.6;
+    const wy = (clientY - rect.top) / scale - verticalOffset * 0.92;
     return { wx, wy };
   };
 
@@ -530,20 +530,22 @@ export function BattleView({
   const canUpgradeMana = Boolean(nextManaInfo && hud.mana >= nextManaInfo.upgradeCost);
 
   return (
-    <div className="relative h-full w-full overflow-hidden bg-[#0d0b09]">
-      {/* Fullscreen 60 FPS Game Canvas */}
-      <canvas
-        ref={canvasRef}
-        data-testid="battle-canvas"
-        onPointerDown={handlePointerDown}
-        onPointerMove={handlePointerMove}
-        onPointerUp={handlePointerUp}
-        onPointerCancel={handlePointerUp}
-        className="block h-full w-full cursor-grab active:cursor-grabbing"
-      />
+    <div className="relative flex h-full w-full flex-col overflow-hidden bg-[#0d0b09]">
+      {/* Battlefield Viewport (100% unobstructed above the bottom command tray) */}
+      <div className="relative min-h-0 flex-1 w-full overflow-hidden">
+        {/* Fullscreen 60 FPS Game Canvas */}
+        <canvas
+          ref={canvasRef}
+          data-testid="battle-canvas"
+          onPointerDown={handlePointerDown}
+          onPointerMove={handlePointerMove}
+          onPointerUp={handlePointerUp}
+          onPointerCancel={handlePointerUp}
+          className="block h-full w-full cursor-grab active:cursor-grabbing"
+        />
 
-      {/* TOP HUD BAR: Castle HPs + Interactive Minimap + Utility Controls */}
-      <div className="pointer-events-none absolute inset-x-0 top-0 z-20 flex items-start justify-between gap-2 p-2">
+        {/* TOP HUD BAR: Castle HPs + Interactive Minimap + Utility Controls */}
+        <div className="pointer-events-none absolute inset-x-0 top-0 z-20 flex items-start justify-between gap-2 p-1.5 sm:p-2">
         {/* Left Castle HP */}
         <div className="pointer-events-auto flex w-36 sm:w-44 flex-col gap-0.5 rounded-xl border-2 border-[#111] bg-[#14100d]/90 px-2 py-1">
           <div className="flex items-center justify-between text-[10px] font-black">
@@ -645,8 +647,8 @@ export function BattleView({
         </div>
       </div>
 
-      {/* FLOATING BOW & HERO DIRECT-CONTROL OVERLAY (docked cleanly under top HP bars in open sky so battlefield lane is 100% unobstructed) */}
-      <div className="pointer-events-none absolute inset-x-2 top-[52px] z-20 flex items-start justify-between">
+        {/* FLOATING BOW & HERO DIRECT-CONTROL OVERLAY (docked cleanly under top HP bars in open sky so battlefield lane is 100% unobstructed) */}
+        <div className="pointer-events-none absolute inset-x-2 top-[46px] sm:top-[52px] z-20 flex items-start justify-between">
         {/* Left side: Bow Turret Quick Fire + Aim Mode Toggle */}
         <div className="pointer-events-auto flex items-center gap-1.5">
           <button
@@ -734,8 +736,10 @@ export function BattleView({
         </div>
       </div>
 
-      {/* BOTTOM WAR COMMAND TRAY: Mana Booster | 6 Unit Cards | 3 Active Skills */}
-      <div className="pointer-events-auto absolute inset-x-0 bottom-0 z-20 flex h-[72px] items-center justify-between gap-1.5 border-t-2 border-[#111] bg-[#14100d]/95 px-2 py-1">
+      </div>
+
+      {/* BOTTOM WAR COMMAND TRAY: Dedicated non-overlapping flex bar */}
+      <div className="pointer-events-auto relative z-20 flex h-[64px] sm:h-[70px] shrink-0 items-center justify-between gap-1.5 border-t-2 border-[#111] bg-[#14100d] px-2 py-1">
         {/* Mana Booster Button */}
         <button
           data-testid="btn-mana-booster"

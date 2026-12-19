@@ -294,23 +294,23 @@ export function Lobby2P({
       </header>
 
       {/* Main Split Lobby */}
-      <div className="grid flex-1 grid-cols-12 gap-3 overflow-hidden p-3">
+      <div className="no-scrollbar grid min-h-0 flex-1 grid-cols-12 gap-2.5 overflow-y-auto p-2.5">
         {/* Left: QR Code / Room Join Panel */}
-        <div className="ink-panel col-span-5 flex flex-col items-center justify-between rounded-2xl bg-[#1d1712] p-3 text-center">
+        <div className="ink-panel col-span-5 flex flex-col items-center justify-between rounded-2xl bg-[#1d1712] p-2.5 text-center">
           {role === "host" ? (
             <>
-              <div className="text-[11px] font-black uppercase tracking-wider text-[#f5b935]">
+              <div className="text-[10px] font-black uppercase tracking-wider text-[#f5b935]">
                 Scan With Any Phone Camera
               </div>
 
               <div
                 data-testid="qr-code-box"
-                className="my-1.5 flex items-center justify-center rounded-xl border-3 border-[#111] bg-white p-2.5 shadow-lg"
+                className="my-1 flex items-center justify-center rounded-xl border-2 border-[#111] bg-white p-2 shadow-lg"
               >
                 {joinUrl ? (
-                  <QRCodeSVG value={joinUrl} size={142} level="M" includeMargin={false} />
+                  <QRCodeSVG value={joinUrl} size={112} level="M" includeMargin={false} />
                 ) : (
-                  <div className="flex h-[142px] w-[142px] items-center justify-center text-xs font-bold text-[#111]">
+                  <div className="flex h-[112px] w-[112px] items-center justify-center text-xs font-bold text-[#111]">
                     Generating QR...
                   </div>
                 )}
