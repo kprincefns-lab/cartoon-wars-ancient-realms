@@ -1140,11 +1140,14 @@ export function createInitialProgress(): PlayerProgress {
     };
   }
   return {
-    version: 3,
+    version: 4,
     playerName: "Commander",
     gold: 550,
     stones: 6,
     highestStage: 1,
+    stageStars: {},
+    claimedFirstClears: [],
+    claimedActChests: [],
     castle: {
       hpLevel: 1,
       armorLevel: 1,

@@ -19,8 +19,11 @@ import {
   Camera,
   Smile,
   Flame,
+  Skull,
+  Star,
 } from "lucide-react";
 import { FullscreenButton } from "@/components/FullscreenControls";
+import { CampaignStageConfig } from "@/data/campaignStages";
 import { assets } from "@/game/assets";
 import { sfx } from "@/game/audio";
 import {
@@ -59,6 +62,7 @@ interface BattleViewProps {
   mode: GameMode;
   arena: ArenaId;
   stageNumber?: number;
+  campaignStage?: CampaignStageConfig;
   leftLoadout: PlayerLoadout;
   rightLoadout: PlayerLoadout;
   localSide: Side; // 'left' for Solo & Host; 'right' for 2P Guest
@@ -75,7 +79,8 @@ interface BattleViewProps {
     stageNumber?: number;
     killGold: number;
     stats: MatchSummaryStats;
-  }) => { rewardGold: number; rewardStones: number };
+  }) => { rewardGold: number; rewardStones: number; earnedStars?: 1 | 2 | 3; isFirstClear?: boolean };
+  onNextStage?: (nextStageNum: number) => void;
   onExit: () => void;
 }
 
@@ -103,6 +108,8 @@ interface HudSnapshot {
   heroManualMode: boolean;
   heroSkillCd: number;
   winner: Side | null;
+  warningBanner: string | null;
+  activeBoss: { name: string; hp: number; maxHp: number; color: string } | null;
   minimapUnits: { x: number; side: Side; hero: boolean }[];
 }
 
@@ -114,6 +121,7 @@ declare global {
       forceVictory: (winner: Side) => void;
       killAllAllies: () => void;
       grantMana: (amount: number) => void;
+      triggerBossWave: () => void;
       getState: () => {
         autoBowEnabled: boolean;
         autoBowCooling: boolean;
@@ -138,6 +146,7 @@ export function BattleView({
   mode,
   arena,
   stageNumber,
+  campaignStage,
   leftLoadout,
   rightLoadout,
   localSide,
@@ -149,6 +158,7 @@ export function BattleView({
   onToggleMute,
   onToggleAutoBowPersist,
   onBattleFinished,
+  onNextStage,
   onExit,
 }: BattleViewProps) {
   const isPvP = mode === "pvp_castle" || mode === "pvp_hero";
@@ -181,7 +191,12 @@ export function BattleView({
   const [cameraMode, setCameraMode] = useState<CameraMode>("free");
   const [zoomUi, setZoomUi] = useState(1.0);
   const [emoteMenuOpen, setEmoteMenuOpen] = useState(false);
-  const [rewards, setRewards] = useState<{ gold: number; stones: number } | null>(null);
+  const [rewards, setRewards] = useState<{
+    gold: number;
+    stones: number;
+    earnedStars?: 1 | 2 | 3;
+    isFirstClear?: boolean;
+  } | null>(null);
   const [summaryStats, setSummaryStats] = useState<MatchSummaryStats | null>(null);
   const [matchKey, setMatchKey] = useState(0);
   const [rematchRequested, setRematchRequested] = useState(false);
@@ -215,6 +230,8 @@ export function BattleView({
     heroManualMode: false,
     heroSkillCd: 0,
     winner: null,
+    warningBanner: null,
+    activeBoss: null,
     minimapUnits: [],
   });
 
@@ -236,6 +253,7 @@ export function BattleView({
   const initCfgRef = useRef({
     mode,
     arena,
+    campaignStage,
     leftLoadout,
     rightLoadout,
     aiEnabled,
@@ -248,6 +266,7 @@ export function BattleView({
   initCfgRef.current = {
     mode,
     arena,
+    campaignStage,
     leftLoadout,
     rightLoadout,
     aiEnabled,
@@ -271,6 +290,7 @@ export function BattleView({
     const eng = new BattleEngine({
       mode: cfg.mode,
       arena: cfg.arena,
+      campaignStage: cfg.campaignStage,
       leftLoadout: {
         ...cfg.leftLoadout,
         autoBowInitial: cfg.localSide === "left" ? cfg.autoBowInitial : cfg.leftLoadout.autoBowInitial,
@@ -293,7 +313,7 @@ export function BattleView({
   useEffect(() => {
     assets.preloadAll();
     resetEngine();
-  }, [resetEngine, matchKey]);
+  }, [resetEngine, matchKey, stageNumber]);
 
   // Expose safe read/QA test bridge on window for automated Playwright verification
   useEffect(() => {
@@ -326,6 +346,9 @@ export function BattleView({
         if (!eng) return;
         const st = eng.getSide(localSide);
         st.mana = Math.min(st.maxMana, st.mana + amount);
+      },
+      triggerBossWave: () => {
+        engineRef.current?.triggerBossWaveNow();
       },
       getState: () => {
         const eng = engineRef.current;
@@ -471,7 +494,12 @@ export function BattleView({
           killGold,
           stats,
         });
-        setRewards({ gold: r.rewardGold, stones: r.rewardStones });
+        setRewards({
+          gold: r.rewardGold,
+          stones: r.rewardStones,
+          earnedStars: r.earnedStars,
+          isFirstClear: r.isFirstClear,
+        });
       }
 
       const rect = canvas.getBoundingClientRect();
@@ -557,6 +585,8 @@ export function BattleView({
           heroManualMode: myState.heroManualMode,
           heroSkillCd: myHero?.heroSkillCd ?? 0,
           winner: eng.winner,
+          warningBanner: eng.activeWarningBanner?.text ?? null,
+          activeBoss: eng.getActiveBoss(),
           minimapUnits: eng.entities.map((e) => ({ x: e.x, side: e.side, hero: e.kind === "hero" })),
         });
       }
@@ -975,6 +1005,42 @@ export function BattleView({
           </div>
         )}
 
+        {/* BOSS HEALTH BAR (pinned cleanly below top minimap/toolbar, zero overlap with minimap or Auto-Bow) */}
+        {hud.activeBoss && !hud.winner && (
+          <div
+            data-testid="boss-hp-bar"
+            className="pointer-events-none absolute left-1/2 top-[64px] z-20 -translate-x-1/2 flex w-[235px] sm:w-[290px] flex-col gap-0.5 rounded-xl border-2 border-[#111] bg-[#1a0d0b]/94 px-2.5 py-1 shadow-xl"
+          >
+            <div className="flex items-center justify-between text-[9px] font-black uppercase">
+              <span className="flex items-center gap-1 truncate text-[#ffd166]">
+                <Skull className="h-3 w-3 shrink-0 text-[#ef4444]" />
+                {hud.activeBoss.name}
+              </span>
+              <span className="text-white">
+                {hud.activeBoss.hp.toLocaleString()} / {hud.activeBoss.maxHp.toLocaleString()}
+              </span>
+            </div>
+            <div className="h-2 w-full overflow-hidden rounded-full bg-[#2e1513]">
+              <div
+                className="h-full bg-gradient-to-r from-[#dc2626] via-[#f97316] to-[#facc15] transition-all duration-150"
+                style={{ width: `${Math.max(0, (hud.activeBoss.hp / hud.activeBoss.maxHp) * 100)}%` }}
+              />
+            </div>
+          </div>
+        )}
+
+        {/* CAMPAIGN WAVE / BOSS WARNING BANNER */}
+        {hud.warningBanner && !hud.winner && (
+          <div
+            data-testid="campaign-warning-banner"
+            className={`pointer-events-none absolute left-1/2 z-20 -translate-x-1/2 whitespace-nowrap rounded-full border-2 border-[#111] bg-gradient-to-r from-[#991b1b] via-[#dc2626] to-[#f59e0b] px-3.5 py-0.5 text-[10px] font-black uppercase tracking-wider text-white shadow-xl animate-pulse ${
+              hud.activeBoss ? "top-[104px]" : "top-[66px]"
+            }`}
+          >
+            {hud.warningBanner}
+          </div>
+        )}
+
         {/* SUDDEN DEATH ("SOLAR OVERDRIVE") BANNER */}
         {hud.suddenDeath && (
           <div
@@ -1258,6 +1324,26 @@ export function BattleView({
               {hud.winner === localSide ? "VICTORY!" : "DEFEAT"}
             </h2>
 
+            {rewards?.earnedStars && hud.winner === localSide && (
+              <div data-testid="victory-stars" className="flex items-center gap-1.5">
+                {[1, 2, 3].map((n) => (
+                  <Star
+                    key={n}
+                    className={`h-6 w-6 ${
+                      n <= (rewards.earnedStars ?? 0)
+                        ? "fill-[#ffd166] text-[#ffd166] drop-shadow-[0_2px_4px_rgba(0,0,0,0.9)]"
+                        : "text-white/20"
+                    }`}
+                  />
+                ))}
+                {rewards.isFirstClear && (
+                  <span className="ml-1 rounded-full bg-[#1ea87c] px-2 py-0.5 text-[9px] font-black uppercase text-[#111]">
+                    FIRST CLEAR!
+                  </span>
+                )}
+              </div>
+            )}
+
             {summaryStats && (
               <div className="w-full rounded-xl border-2 border-[#111] bg-[#120e0b] p-2.5 text-[11px]">
                 <div className="mb-1.5 grid grid-cols-3 border-b border-white/10 pb-1 font-black">
@@ -1296,6 +1382,19 @@ export function BattleView({
             )}
 
             <div className="flex w-full gap-2">
+              {mode === "campaign" &&
+                hud.winner === localSide &&
+                stageNumber &&
+                stageNumber < 18 &&
+                onNextStage && (
+                  <button
+                    data-testid="btn-next-stage"
+                    onClick={() => onNextStage(stageNumber + 1)}
+                    className="ink-btn flex flex-1 items-center justify-center gap-1.5 rounded-xl bg-[#22c55e] py-2 text-xs font-black uppercase text-[#111]"
+                  >
+                    NEXT STAGE →
+                  </button>
+                )}
               <button
                 data-testid="btn-rematch"
                 onClick={handleRematch}
@@ -1303,13 +1402,14 @@ export function BattleView({
                 className="ink-btn flex flex-1 items-center justify-center gap-1.5 rounded-xl bg-[#f5b935] py-2 text-xs font-black uppercase text-[#111] disabled:opacity-60"
               >
                 <RotateCcw className="h-4 w-4" />
-                {rematchRequested ? "WAITING FOR HOST..." : "1-TAP REMATCH"}
+                {rematchRequested ? "WAITING FOR HOST..." : isPvP ? "1-TAP REMATCH" : "REPLAY"}
               </button>
               <button
+                data-testid="btn-return-menu"
                 onClick={onExit}
                 className="ink-btn flex-1 rounded-xl bg-[#2e261f] py-2 text-xs font-black uppercase text-white"
               >
-                RETURN TO MENU
+                {mode === "campaign" ? "WORLD MAP" : "RETURN TO MENU"}
               </button>
             </div>
           </div>

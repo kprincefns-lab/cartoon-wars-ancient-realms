@@ -482,14 +482,40 @@ function drawEntity(ctx: CanvasRenderingContext2D, e: BattleEntity, playerSide: 
   // Team ring
   ctx.save();
   const teamColor = e.side === "left" ? "#3b82f6" : "#ef4444";
-  ctx.strokeStyle = teamColor;
-  ctx.lineWidth = e.kind === "hero" ? 3.5 : 2.2;
-  ctx.globalAlpha = 0.85;
+  ctx.strokeStyle = e.isBoss ? (e.bossAuraColor || "#ff5c28") : teamColor;
+  ctx.lineWidth = e.isBoss ? 5 : e.kind === "hero" ? 3.5 : 2.2;
+  ctx.globalAlpha = 0.9;
   ctx.beginPath();
-  ctx.ellipse(e.x, e.y + 1, e.kind === "hero" ? 26 : 18, 5.5, 0, 0, Math.PI * 2);
+  ctx.ellipse(e.x, e.y + 1, e.isBoss ? 44 : e.kind === "hero" ? 26 : 18, e.isBoss ? 10 : 5.5, 0, 0, Math.PI * 2);
   ctx.stroke();
 
-  if (e.tech >= 2 || e.kind === "hero") {
+  if (e.isBoss) {
+    // Dramatic pulsing golden/crimson Boss Aura!
+    const bossColor = e.bossAuraColor || "#ff5c28";
+    const pulseR = e.renderHeight * (0.52 + Math.sin(e.animTime * 5.5) * 0.05);
+    const rad = ctx.createRadialGradient(
+      e.x,
+      e.y - e.renderHeight * 0.48,
+      pulseR * 0.2,
+      e.x,
+      e.y - e.renderHeight * 0.48,
+      pulseR
+    );
+    rad.addColorStop(0, "rgba(255, 209, 102, 0.28)");
+    rad.addColorStop(0.65, "rgba(239, 68, 68, 0.18)");
+    rad.addColorStop(1, "rgba(239, 68, 68, 0)");
+    ctx.fillStyle = rad;
+    ctx.beginPath();
+    ctx.arc(e.x, e.y - e.renderHeight * 0.48, pulseR, 0, Math.PI * 2);
+    ctx.fill();
+
+    ctx.strokeStyle = bossColor;
+    ctx.lineWidth = 3.5;
+    ctx.globalAlpha = 0.72 + Math.sin(e.animTime * 7) * 0.22;
+    ctx.beginPath();
+    ctx.arc(e.x, e.y - e.renderHeight * 0.48, pulseR * 0.9, 0, Math.PI * 2);
+    ctx.stroke();
+  } else if (e.tech >= 2 || e.kind === "hero") {
     const auraColor = e.kind === "hero" ? "#ffd166" : e.tech === 3 ? "#22e5a5" : "#f5b935";
     ctx.strokeStyle = auraColor;
     ctx.lineWidth = e.tech === 3 || e.kind === "hero" ? 2.5 : 1.6;
@@ -562,7 +588,15 @@ function drawEntity(ctx: CanvasRenderingContext2D, e: BattleEntity, playerSide: 
     ctx.fillStyle = e.side === playerSide ? "#22c55e" : "#ef4444";
     ctx.fillRect(bx, by, barW * hpRatio, barH);
 
-    if (e.kind === "hero") {
+    if (e.isBoss) {
+      ctx.font = '900 11px "Trebuchet MS", sans-serif';
+      ctx.textAlign = "center";
+      ctx.strokeStyle = "#111111";
+      ctx.lineWidth = 3.5;
+      ctx.strokeText("👑 BOSS", e.x, by - 5);
+      ctx.fillStyle = "#ff6b35";
+      ctx.fillText("👑 BOSS", e.x, by - 5);
+    } else if (e.kind === "hero") {
       ctx.font = '900 10px "Trebuchet MS", sans-serif';
       ctx.textAlign = "center";
       ctx.strokeStyle = "#111111";

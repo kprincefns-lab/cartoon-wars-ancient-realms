@@ -99,10 +99,30 @@ function mergeWithDefaults(partial: Partial<PlayerProgress>): PlayerProgress {
       ? partial.equippedSkills.filter((s) => SKILL_ORDER.includes(s)).slice(0, 3)
       : base.equippedSkills;
 
+  const stageStars: Record<number, 1 | 2 | 3> = {};
+  if (partial.stageStars && typeof partial.stageStars === "object") {
+    for (const [k, v] of Object.entries(partial.stageStars)) {
+      const n = Number(k);
+      if (n >= 1 && n <= 18 && (v === 1 || v === 2 || v === 3)) {
+        stageStars[n] = v;
+      }
+    }
+  }
+  const claimedFirstClears = Array.isArray(partial.claimedFirstClears)
+    ? partial.claimedFirstClears.map(Number).filter((n) => n >= 1 && n <= 18)
+    : [];
+  const claimedActChests = Array.isArray(partial.claimedActChests)
+    ? partial.claimedActChests.filter((a): a is 1 | 2 | 3 => a === 1 || a === 2 || a === 3)
+    : [];
+
   return {
     ...base,
     ...partial,
-    version: 3,
+    version: 4,
+    highestStage: Math.max(1, Math.min(18, Number(partial.highestStage) || 1)),
+    stageStars,
+    claimedFirstClears,
+    claimedActChests,
     autoBowEnabled: typeof partial.autoBowEnabled === "boolean" ? partial.autoBowEnabled : base.autoBowEnabled,
     castle: {
       hpLevel: Math.max(1, Math.min(15, Number(partial.castle?.hpLevel) || 1)),

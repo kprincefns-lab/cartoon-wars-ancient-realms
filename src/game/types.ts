@@ -160,7 +160,10 @@ export interface PlayerProgress {
   playerName: string;
   gold: number;
   stones: number; // Enhancement Stones
-  highestStage: number; // 1..10
+  highestStage: number; // 1..18
+  stageStars: Record<number, 1 | 2 | 3>;
+  claimedFirstClears: number[];
+  claimedActChests: (1 | 2 | 3)[];
   castle: CastleProgress;
   misc: MiscUpgradesProgress;
   units: Record<UnitId, UnitProgress>;
@@ -277,6 +280,12 @@ export interface BattleEntity {
   spriteKey: string;
   renderHeight: number;
   accentColor: string;
+  // Campaign Boss metadata
+  isBoss?: boolean;
+  bossName?: string;
+  bossScale?: number;
+  bossAuraColor?: string;
+  bossAbilityTimer?: number;
   // Hero direct control state
   manualControl?: boolean;
   moveDir?: -1 | 0 | 1;

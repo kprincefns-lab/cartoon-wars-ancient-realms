@@ -1,3 +1,5 @@
+import { CampaignStageConfig } from "@/data/campaignStages";
+import { CampaignAIDirector } from "@/engine/campaignAI";
 import { triggerHaptic } from "@/lib/device";
 import { sfx } from "./audio";
 import {
@@ -42,6 +44,7 @@ export interface EngineConfig {
   rightLoadout: PlayerLoadout;
   aiEnabled: boolean;
   aiIntervalSec?: number;
+  campaignStage?: CampaignStageConfig;
   isGuestMirror?: boolean;
 }
 
@@ -55,6 +58,7 @@ export class BattleEngine {
   private aiIntervalSec: number;
   private aiSpawnTimer = 1.6;
   private aiSkillTimer = 9.0;
+  private campaignDirector: CampaignAIDirector | null = null;
 
   tick = 0;
   time = 0;
@@ -62,6 +66,7 @@ export class BattleEngine {
   winner: Side | null = null;
   nextUid = 1;
   cameraShake = 0;
+  activeWarningBanner: { text: string; timer: number } | null = null;
 
   left: SideBattleState;
   right: SideBattleState;
@@ -83,6 +88,11 @@ export class BattleEngine {
 
     this.left = this.createSideState("left", cfg.leftLoadout);
     this.right = this.createSideState("right", cfg.rightLoadout);
+
+    if (cfg.campaignStage && cfg.aiEnabled && !this.isGuestMirror) {
+      this.campaignDirector = new CampaignAIDirector(cfg.campaignStage);
+      this.campaignDirector.initEngineOverrides(this);
+    }
 
     if ((this.mode === "hero_raid" || this.mode === "pvp_hero") && !this.isGuestMirror) {
       this.left.mana = 140;
@@ -214,6 +224,33 @@ export class BattleEngine {
     if (!this.suddenDeath) {
       this.activateSuddenDeath();
     }
+  }
+
+  showWarningBanner(text: string, durationSec = 3.8) {
+    this.activeWarningBanner = { text, timer: durationSec };
+  }
+
+  triggerBossWaveNow() {
+    this.campaignDirector?.triggerBossWaveNow(this);
+  }
+
+  triggerBossShockwave(boss: BattleEntity, damage: number, color: string) {
+    this.spawnRing(boss.x, boss.y - 36, color, 195);
+    this.pushText(boss.x, boss.y - boss.renderHeight - 16, "BOSS SHOCKWAVE!", color, 1.35);
+    this.applyAoEDamage("right", boss.x, boss.y, 195, damage, true, -240, { stun: 0.4 });
+    this.addShake(8);
+    sfx.playExplosion();
+  }
+
+  getActiveBoss(): { name: string; hp: number; maxHp: number; color: string } | null {
+    const b = this.entities.find((e) => e.isBoss && e.hp > 0);
+    if (!b) return null;
+    return {
+      name: b.bossName || "BOSS",
+      hp: Math.max(0, Math.ceil(b.hp)),
+      maxHp: Math.max(1, Math.ceil(b.maxHp)),
+      color: b.bossAuraColor || "#ff5c28",
+    };
   }
 
   private activateSuddenDeath() {
@@ -596,6 +633,10 @@ export class BattleEngine {
     if (this.cameraShake > 0) {
       this.cameraShake = Math.max(0, this.cameraShake - dt * 26);
     }
+    if (this.activeWarningBanner) {
+      this.activeWarningBanner.timer -= dt;
+      if (this.activeWarningBanner.timer <= 0) this.activeWarningBanner = null;
+    }
 
     if (this.isGuestMirror) {
       this.stepGuestVisuals(dt);
@@ -620,7 +661,11 @@ export class BattleEngine {
     this.stepAutoBow(this.right);
 
     if (this.aiEnabled) {
-      this.stepAI(dt);
+      if (this.campaignDirector) {
+        this.campaignDirector.step(this, dt);
+      } else {
+        this.stepAI(dt);
+      }
     }
 
     this.stepEntities(dt);

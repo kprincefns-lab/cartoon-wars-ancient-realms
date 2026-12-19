@@ -16,15 +16,15 @@ import {
   X,
   ChevronRight,
 } from "lucide-react";
-import { ARENAS, CAMPAIGN_STAGES, HEROES } from "@/game/data";
+import { ARENAS, HEROES } from "@/game/data";
 import { exportSaveCode, importSaveCode } from "@/game/storage";
-import { ArenaId, CampaignStage, PlayerProgress } from "@/game/types";
+import { ArenaId, PlayerProgress } from "@/game/types";
 import { FullscreenButton, IOSFullscreenTip } from "@/components/FullscreenControls";
 
 interface MainMenuProps {
   progress: PlayerProgress;
   onUpdateProgress: (next: PlayerProgress) => void;
-  onStartCampaign: (stage: CampaignStage) => void;
+  onOpenCampaignMap: () => void;
   onStartQuickMatch: (arena: ArenaId) => void;
   onStartHeroRaid: (arena: ArenaId) => void;
   onOpenUpgrades: () => void;
@@ -34,13 +34,12 @@ interface MainMenuProps {
 export function MainMenu({
   progress,
   onUpdateProgress,
-  onStartCampaign,
+  onOpenCampaignMap,
   onStartQuickMatch,
   onStartHeroRaid,
   onOpenUpgrades,
   onOpen2PLobby,
 }: MainMenuProps) {
-  const [showCampaign, setShowCampaign] = useState(false);
   const [showSaveModal, setShowSaveModal] = useState(false);
   const [importText, setImportText] = useState("");
   const [saveMsg, setSaveMsg] = useState<string | null>(null);
@@ -98,7 +97,7 @@ export function MainMenu({
                 {progress.playerName}
               </div>
               <div className="text-[10px] text-[#e6dac3]/75">
-                Stage {progress.highestStage}/10 • {hero.name}
+                Stage {progress.highestStage}/18 • {hero.name}
               </div>
             </div>
           </div>
@@ -221,16 +220,16 @@ export function MainMenu({
             <ChevronRight className="h-5 w-5" />
           </button>
 
-          {/* Campaign Mode */}
+          {/* Campaign World Map */}
           <button
             data-testid="btn-campaign"
-            onClick={() => setShowCampaign(true)}
+            onClick={onOpenCampaignMap}
             className="ink-btn flex flex-col justify-between rounded-xl bg-[#d93829] p-3 text-left text-white hover:brightness-110"
           >
             <Swords className="h-5 w-5 text-[#ffd166]" />
             <div className="mt-1.5">
               <div className="text-sm font-black uppercase leading-none">Campaign</div>
-              <div className="mt-0.5 text-[10px] font-semibold text-white/80">10 Realms &amp; Bosses</div>
+              <div className="mt-0.5 text-[10px] font-semibold text-white/80">3 Acts • 18 Stages &amp; Bosses</div>
             </div>
           </button>
 
@@ -280,58 +279,6 @@ export function MainMenu({
         <span>Arena: <strong className="text-[#f5b935]">{arena.name}</strong></span>
         <span>60 FPS Canvas • WebRTC PeerJS • Zero-Server 2P</span>
       </footer>
-
-      {/* Campaign Stage Modal */}
-      {showCampaign && (
-        <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/75 p-4 backdrop-blur-sm">
-          <div className="ink-panel flex max-h-[90vh] w-full max-w-2xl flex-col rounded-2xl bg-[#1a1511] p-4">
-            <div className="mb-3 flex items-center justify-between">
-              <div>
-                <h2 className="text-lg font-black uppercase text-[#f5b935]">Campaign Stages</h2>
-                <p className="text-xs text-[#e6dac3]/75">Conquer realms to earn Gold &amp; Enhancement Stones</p>
-              </div>
-              <button
-                onClick={() => setShowCampaign(false)}
-                className="ink-btn flex h-8 w-8 items-center justify-center rounded-lg bg-[#2e2721] text-white"
-              >
-                <X className="h-4 w-4" />
-              </button>
-            </div>
-
-            <div className="no-scrollbar grid grid-cols-2 gap-2 overflow-y-auto pr-1">
-              {CAMPAIGN_STAGES.map((st) => {
-                const unlocked = st.stage <= progress.highestStage;
-                return (
-                  <button
-                    key={st.stage}
-                    disabled={!unlocked}
-                    onClick={() => {
-                      setShowCampaign(false);
-                      onStartCampaign(st);
-                    }}
-                    className={`ink-btn flex items-center justify-between rounded-xl p-2.5 text-left ${
-                      unlocked
-                        ? "bg-[#282019] text-white hover:bg-[#362c22]"
-                        : "cursor-not-allowed bg-[#15120f] text-white/35 opacity-60"
-                    }`}
-                  >
-                    <div>
-                      <div className="text-xs font-black text-[#f5b935]">
-                        STAGE {st.stage} • {st.arena.toUpperCase()}
-                      </div>
-                      <div className="text-xs font-bold leading-tight">{st.name}</div>
-                      <div className="mt-0.5 text-[10px] text-[#e6dac3]/75">
-                        🪙 {st.rewardGold} &nbsp; 💎 {st.rewardStones} &nbsp;• Tech {st.enemyTech}
-                      </div>
-                    </div>
-                    <ChevronRight className="h-4 w-4 shrink-0 text-[#f5b935]" />
-                  </button>
-                );
-              })}
-            </div>
-          </div>
-        </div>
-      )}
 
       {/* Save Export / Import Modal */}
       {showSaveModal && (
