@@ -42,7 +42,7 @@ export interface EngineConfig {
   rightLoadout: PlayerLoadout;
   aiEnabled: boolean;
   aiIntervalSec?: number;
-  isGuestMirror?: boolean; // true when Guest phone renders Host snapshots
+  isGuestMirror?: boolean;
 }
 
 const GRAVITY_BOW = 540;
@@ -103,7 +103,8 @@ export class BattleEngine {
       loadout.bowRangeLv,
       loadout.bowRateLv,
       loadout.maxEnergyLv ?? 1,
-      loadout.energyRegenLv ?? 1
+      loadout.energyRegenLv ?? 1,
+      loadout.castleArmorLv ?? 1
     );
     const misc = computeMiscMetrics(
       loadout.misc ?? {
@@ -111,6 +112,8 @@ export class BattleEngine {
         goldBonusLevel: 1,
         baseMaxManaLevel: 1,
         baseManaRegenLevel: 1,
+        manaBoosterEffLevel: 1,
+        stoneDropLevel: 1,
       }
     );
     const isHeroMode = this.mode === "hero_raid" || this.mode === "pvp_hero";
@@ -122,6 +125,7 @@ export class BattleEngine {
       name: loadout.name,
       castleHp: maxHp,
       castleMaxHp: maxHp,
+      castleArmorDr: cm.armorDr,
       castleTier: cm.tier,
       castleShieldTimer: 0,
       bowDamage: cm.bowDamage,
@@ -135,13 +139,15 @@ export class BattleEngine {
       bowEnergyRegen: cm.bowEnergyRegen,
       energyRegenPauseTimer: 0,
       bowAimAngle: side === "left" ? -0.45 : Math.PI + 0.45,
-      autoBowEnabled: loadout.autoBowInitial ?? (side === "right" && this.aiEnabled ? true : true),
+      autoBowEnabled: loadout.autoBowInitial ?? true,
       autoBowCooling: false,
       manualOverrideTimer: 0,
       mana: 95,
       manaLevel: 1,
       maxMana: m0.maxMana + misc.baseMaxManaBonus,
       manaRegen: m0.regen + misc.baseManaRegenBonus,
+      manaBoosterCostMult: misc.manaBoosterCostMult,
+      manaBoosterBonusMult: misc.manaBoosterBonusMult,
       unitCooldownMult: misc.unitCooldownMult,
       goldBonusMult: misc.goldBonusMult,
       unitCooldowns: {},
@@ -166,6 +172,13 @@ export class BattleEngine {
 
   getEnemySide(side: Side): SideBattleState {
     return side === "left" ? this.right : this.left;
+  }
+
+  getManaUpgradeCost(side: Side): number {
+    const st = this.getSide(side);
+    if (st.manaLevel >= MANA_LEVELS.length) return 0;
+    const baseCost = MANA_LEVELS[st.manaLevel - 1]?.upgradeCost ?? 0;
+    return Math.max(25, Math.round(baseCost * (st.manaBoosterCostMult || 1)));
   }
 
   addShake(amount: number) {
@@ -224,7 +237,7 @@ export class BattleEngine {
     if ((st.unitCooldowns[unitId] ?? 0) > 0) return false;
     if (st.mana < stats.manaCost) return false;
 
-    st.mana -= stats.manaCost;
+    st.mana = Math.max(0, st.mana - stats.manaCost);
     const sdMult = this.suddenDeath ? 0.75 : 1.0;
     st.unitCooldowns[unitId] = Math.max(0.45, stats.cooldown * st.unitCooldownMult * sdMult);
     st.unitsSpawned += 1;
@@ -232,6 +245,8 @@ export class BattleEngine {
     const spawnX = side === "left" ? LEFT_CASTLE_X + CASTLE_FRONT_OFFSET + 6 : RIGHT_CASTLE_X - CASTLE_FRONT_OFFSET - 6;
     const yJitter = def.lane === "ground" ? (Math.random() - 0.5) * 14 : (Math.random() - 0.5) * 28;
     const y = (def.lane === "ground" ? GROUND_Y : AIR_Y) + yJitter;
+
+    const baseDr = (entry.tech === 3 ? 0.14 : entry.tech === 2 ? 0.07 : 0) + (def.frontalDr ?? 0);
 
     this.entities.push({
       uid: this.nextUid++,
@@ -247,13 +262,14 @@ export class BattleEngine {
       hp: stats.maxHp,
       maxHp: stats.maxHp,
       atk: stats.atk,
-      defReduction: entry.tech === 3 ? 0.14 : entry.tech === 2 ? 0.07 : 0,
+      critChance: stats.critChance,
+      defReduction: Math.min(0.65, baseDr),
       range: def.range,
-      speed: def.speed * (entry.tech === 3 ? 1.08 : 1),
+      speed: stats.speed,
       attackRate: def.attackRate * (entry.tech === 3 ? 1.12 : entry.tech === 2 ? 1.05 : 1),
       attackCd: 0.15,
       targetAir: def.targetAir,
-      kbResist: def.kbResist,
+      kbResist: stats.kbResist,
       hitFlash: 0,
       animTime: Math.random() * 6,
       attackAnim: 0,
@@ -263,9 +279,15 @@ export class BattleEngine {
       burnTimer: 0,
       burnDps: 0,
       burnTickAcc: 0,
+      poisonStacks: 0,
+      poisonTimer: 0,
+      poisonDpsPerStack: 0,
+      poisonTickAcc: 0,
       slowTimer: 0,
       stunTimer: 0,
+      invulnTimer: 0,
       heroSkillCd: 0,
+      heroSkillLevel: 1,
       spriteKey: def.spriteKey,
       renderHeight: def.renderHeight,
       accentColor: def.accentColor,
@@ -279,16 +301,27 @@ export class BattleEngine {
     if (this.winner || this.isGuestMirror) return false;
     const st = this.getSide(side);
     if (st.manaLevel >= MANA_LEVELS.length) return false;
-    const cur = MANA_LEVELS[st.manaLevel - 1];
-    if (st.mana < cur.upgradeCost) return false;
-    st.mana -= cur.upgradeCost;
-    st.manaLevel += 1;
+    const cost = this.getManaUpgradeCost(side);
+    if (st.mana < cost) return false;
+
+    st.mana = Math.max(0, st.mana - cost);
+    // Hard invariant: manaLevel is strictly monotonic and clamped 1..6
+    st.manaLevel = Math.min(MANA_LEVELS.length, Math.max(st.manaLevel + 1, 2));
+
     const next = MANA_LEVELS[st.manaLevel - 1];
     const misc = computeMiscMetrics(
-      st.loadout.misc ?? { unitCooldownLevel: 1, goldBonusLevel: 1, baseMaxManaLevel: 1, baseManaRegenLevel: 1 }
+      st.loadout.misc ?? {
+        unitCooldownLevel: 1,
+        goldBonusLevel: 1,
+        baseMaxManaLevel: 1,
+        baseManaRegenLevel: 1,
+        manaBoosterEffLevel: 1,
+        stoneDropLevel: 1,
+      }
     );
-    st.maxMana = next.maxMana + misc.baseMaxManaBonus;
-    st.manaRegen = next.regen + misc.baseManaRegenBonus;
+    const effMult = st.manaBoosterBonusMult || 1;
+    st.maxMana = Math.round(next.maxMana * effMult) + misc.baseMaxManaBonus;
+    st.manaRegen = Number((next.regen * effMult + misc.baseManaRegenBonus).toFixed(1));
 
     const cx = side === "left" ? LEFT_CASTLE_X + 20 : RIGHT_CASTLE_X - 20;
     this.pushText(cx, GROUND_Y - 145, `MANA LV.${st.manaLevel}!`, "#4dd2ff", 1.25);
@@ -307,7 +340,6 @@ export class BattleEngine {
 
     st.bowEnergy = Math.max(0, st.bowEnergy - tierInfo.energyCost);
     st.bowFireCooldown = st.bowFireDelay;
-    // Authentic CW2 Castle Energy: pause regen while actively firing!
     st.energyRegenPauseTimer = Math.max(0.45, st.bowFireDelay * 0.92);
     st.bowAimAngle = angle;
 
@@ -371,7 +403,8 @@ export class BattleEngine {
     if (st.heroAlive || st.heroRespawnCd > 0) return false;
     const hLoad = st.loadout.hero;
     const def = HEROES[hLoad.id];
-    const stats = computeHeroStats(hLoad.id, hLoad.level, hLoad.stats);
+    const skillLv = hLoad.skillLevel ?? 1;
+    const stats = computeHeroStats(hLoad.id, hLoad.level, hLoad.stats, skillLv);
 
     const spawnX = side === "left" ? LEFT_CASTLE_X + CASTLE_FRONT_OFFSET + 36 : RIGHT_CASTLE_X - CASTLE_FRONT_OFFSET - 36;
     const isManual = manualMode ?? st.heroManualMode;
@@ -392,25 +425,32 @@ export class BattleEngine {
       hp: stats.maxHp,
       maxHp: stats.maxHp,
       atk: stats.atk,
+      critChance: hLoad.id === "classic_hero" ? 0.34 : 0.24,
       defReduction: stats.defReduction,
       range: def.range,
       speed: stats.speed,
       attackRate: def.attackRate,
       attackCd: 0.1,
       targetAir: def.targetAir,
-      kbResist: 0.72,
+      kbResist: hLoad.id === "zulu_lion" || hLoad.id === "mansa_guard" ? 0.88 : 0.72,
       hitFlash: 0,
       animTime: 0,
       attackAnim: 0,
-      auraTimer: 0,
+      auraTimer: 0.5,
       healTimer: 0,
       hasteBuffTimer: 0,
       burnTimer: 0,
       burnDps: 0,
       burnTickAcc: 0,
+      poisonStacks: 0,
+      poisonTimer: 0,
+      poisonDpsPerStack: 0,
+      poisonTickAcc: 0,
       slowTimer: 0,
       stunTimer: 0,
+      invulnTimer: 0,
       heroSkillCd: 2.0,
+      heroSkillLevel: skillLv,
       spriteKey: def.spriteKey,
       renderHeight: def.renderHeight,
       accentColor: def.accentColor,
@@ -450,7 +490,7 @@ export class BattleEngine {
     if ((st.skillCooldowns[skillId] ?? 0) > 0) return false;
     if (st.mana < def.manaCost) return false;
 
-    st.mana -= def.manaCost;
+    st.mana = Math.max(0, st.mana - def.manaCost);
     st.skillCooldowns[skillId] = def.cooldown;
     triggerHaptic(20);
 
@@ -551,6 +591,8 @@ export class BattleEngine {
   // --- Main Fixed-Timestep Simulation ---
 
   step(dt: number) {
+    if (!Number.isFinite(dt) || dt <= 0) return;
+
     if (this.cameraShake > 0) {
       this.cameraShake = Math.max(0, this.cameraShake - dt * 26);
     }
@@ -567,7 +609,6 @@ export class BattleEngine {
     this.tick += 1;
     this.time += dt;
 
-    // Sudden Death ("Solar Overdrive") at 3:00 in 2P PvP matches
     if (!this.suddenDeath && (this.mode === "pvp_castle" || this.mode === "pvp_hero") && this.time >= SUDDEN_DEATH_TIME_SEC) {
       this.activateSuddenDeath();
     }
@@ -575,7 +616,6 @@ export class BattleEngine {
     this.stepSideEconomy(this.left, dt);
     this.stepSideEconomy(this.right, dt);
 
-    // Smart Auto-Shot Archery AI for both sides (when enabled and not overridden)
     this.stepAutoBow(this.left);
     this.stepAutoBow(this.right);
 
@@ -601,20 +641,24 @@ export class BattleEngine {
   }
 
   private stepSideEconomy(st: SideBattleState, dt: number) {
+    // Hard monotonic & finite invariants for mana and manaLevel
+    if (!Number.isFinite(st.manaLevel) || st.manaLevel < 1) st.manaLevel = 1;
+    if (!Number.isFinite(st.maxMana) || st.maxMana < 100) st.maxMana = MANA_LEVELS[st.manaLevel - 1].maxMana;
+    if (!Number.isFinite(st.manaRegen) || st.manaRegen <= 0) st.manaRegen = MANA_LEVELS[st.manaLevel - 1].regen;
+    if (!Number.isFinite(st.mana) || st.mana < 0) st.mana = 0;
+
     const manaMult = this.suddenDeath ? 2.0 : 1.0;
     st.mana = Math.min(st.maxMana, st.mana + st.manaRegen * manaMult * dt);
 
     if (st.bowFireCooldown > 0) st.bowFireCooldown = Math.max(0, st.bowFireCooldown - dt);
     if (st.manualOverrideTimer > 0) st.manualOverrideTimer = Math.max(0, st.manualOverrideTimer - dt);
 
-    // Authentic CW2 Castle Energy: regenerates ONLY when not actively firing!
     if (st.energyRegenPauseTimer > 0) {
       st.energyRegenPauseTimer = Math.max(0, st.energyRegenPauseTimer - dt);
     } else {
       st.bowEnergy = Math.min(st.bowMaxEnergy, st.bowEnergy + st.bowEnergyRegen * dt);
     }
 
-    // Auto-Bow Smart Energy Discipline Hysteresis (<15% pause -> >=45% resume)
     const energyFrac = st.bowEnergy / Math.max(1, st.bowMaxEnergy);
     if (energyFrac < 0.15) {
       st.autoBowCooling = true;
@@ -647,16 +691,14 @@ export class BattleEngine {
 
     const turretX = st.side === "left" ? LEFT_CASTLE_X + 34 : RIGHT_CASTLE_X - 34;
     const turretY = GROUND_Y - 146;
-    const maxRangePx = Math.min(1320, st.bowRangeSpeed * 1.48);
+    const maxRangePx = Math.min(1360, st.bowRangeSpeed * 1.5);
 
-    // Find highest-priority enemy inside bow range (closest threat to our castle, ground OR air)
     let bestTarget: BattleEntity | null = null;
     let bestScore = Infinity;
     for (const e of this.entities) {
       if (e.side === st.side || e.hp <= 0) continue;
       const dist = Math.abs(e.x - turretX);
       if (dist > maxRangePx || dist < 40) continue;
-      // Slight priority bonus for air threats and very close attackers
       const score = dist * (e.lane === "air" ? 0.9 : 1.0);
       if (score < bestScore) {
         bestScore = score;
@@ -665,7 +707,6 @@ export class BattleEngine {
     }
     if (!bestTarget) return;
 
-    // Exact Parabolic Ballistic Lead Solver (accounts for moving ground & flying targets)
     const enemyDir = bestTarget.side === "left" ? 1 : -1;
     const isMoving = bestTarget.attackAnim <= 0.05 && bestTarget.stunTimer <= 0;
     const slowMult = bestTarget.slowTimer > 0 ? 0.7 : 1.0;
@@ -697,7 +738,7 @@ export class BattleEngine {
     }
 
     if (st.manaLevel < 5 && this.time > st.manaLevel * 18) {
-      const cost = MANA_LEVELS[st.manaLevel - 1].upgradeCost;
+      const cost = this.getManaUpgradeCost("right");
       if (st.mana >= cost + 55) {
         this.upgradeMana("right");
       }
@@ -742,13 +783,14 @@ export class BattleEngine {
       if (e.hasteBuffTimer > 0) e.hasteBuffTimer = Math.max(0, e.hasteBuffTimer - dt);
       if (e.slowTimer > 0) e.slowTimer = Math.max(0, e.slowTimer - dt);
       if (e.stunTimer > 0) e.stunTimer = Math.max(0, e.stunTimer - dt);
+      if (e.invulnTimer > 0) e.invulnTimer = Math.max(0, e.invulnTimer - dt);
       if (e.heroSkillCd > 0) e.heroSkillCd = Math.max(0, e.heroSkillCd - dt);
 
-      // Fire Arrow Burning DoT
+      // Fire Burn DoT
       if (e.burnTimer > 0) {
         e.burnTimer = Math.max(0, e.burnTimer - dt);
         e.burnTickAcc += dt;
-        if (Math.random() < 0.25) {
+        if (Math.random() < 0.24) {
           this.particles.push({
             x: e.x + (Math.random() - 0.5) * 18,
             y: e.y - e.renderHeight * 0.5,
@@ -763,15 +805,52 @@ export class BattleEngine {
         }
         if (e.burnTickAcc >= 0.65) {
           e.burnTickAcc = 0;
-          const bDmg = Math.max(2, Math.round(e.burnDps * 0.65));
-          e.hp -= bDmg;
-          e.hitFlash = 0.08;
-          this.getEnemySide(e.side).damageDealt += bDmg;
-          this.pushText(e.x, e.y - e.renderHeight - 2, `-${bDmg} BURN`, "#ff7b29", 0.78);
-          if (e.hp <= 0) {
-            deadUids.add(e.uid);
-            continue;
+          if (e.invulnTimer <= 0) {
+            const bDmg = Math.max(2, Math.round(e.burnDps * 0.65));
+            e.hp -= bDmg;
+            e.hitFlash = 0.08;
+            this.getEnemySide(e.side).damageDealt += bDmg;
+            this.pushText(e.x, e.y - e.renderHeight - 2, `-${bDmg} BURN`, "#ff7b29", 0.78);
+            if (e.hp <= 0) {
+              deadUids.add(e.uid);
+              continue;
+            }
           }
+        }
+      }
+
+      // Stacking Poison DoT (Aztec Blowgun Poisoner)
+      if (e.poisonTimer > 0 && e.poisonStacks > 0) {
+        e.poisonTimer = Math.max(0, e.poisonTimer - dt);
+        e.poisonTickAcc += dt;
+        if (Math.random() < 0.24) {
+          this.particles.push({
+            x: e.x + (Math.random() - 0.5) * 18,
+            y: e.y - e.renderHeight * 0.5,
+            vx: (Math.random() - 0.5) * 15,
+            vy: -25 - Math.random() * 20,
+            size: 3.5,
+            color: "#22e58b",
+            life: 0.32,
+            maxLife: 0.32,
+            kind: "poison",
+          });
+        }
+        if (e.poisonTickAcc >= 0.7) {
+          e.poisonTickAcc = 0;
+          if (e.invulnTimer <= 0) {
+            const pDmg = Math.max(2, Math.round(e.poisonStacks * e.poisonDpsPerStack * 0.7));
+            e.hp -= pDmg;
+            this.getEnemySide(e.side).damageDealt += pDmg;
+            this.pushText(e.x, e.y - e.renderHeight - 6, `-${pDmg} PSN×${e.poisonStacks}`, "#22e58b", 0.76);
+            if (e.hp <= 0) {
+              deadUids.add(e.uid);
+              continue;
+            }
+          }
+        }
+        if (e.poisonTimer <= 0) {
+          e.poisonStacks = 0;
         }
       }
 
@@ -791,10 +870,27 @@ export class BattleEngine {
       const mySideState = this.getSide(e.side);
       const dir = e.side === "left" ? 1 : -1;
       const slowMult = e.slowTimer > 0 ? 0.7 : 1.0;
+
+      // Obsidian Berserker low-HP frenzy (up to +90% attack speed as HP drops!)
+      const def = e.unitId ? UNITS[e.unitId] : null;
+      const frenzyMult = def?.frenzyLowHp ? 1 + (1 - Math.max(0, e.hp / Math.max(1, e.maxHp))) * 0.9 : 1.0;
       const hasteMult = (mySideState.hasteGlobalTimer > 0 || e.hasteBuffTimer > 0 ? 1.42 : 1.0) * slowMult;
 
-      if (e.kind === "unit" && e.unitId) {
-        const def = UNITS[e.unitId];
+      // Hero Passive Auras (Tlaloc Mist Slow Aura)
+      if (e.kind === "hero" && e.heroId === "tlaloc_rain") {
+        e.auraTimer -= dt;
+        if (e.auraTimer <= 0) {
+          e.auraTimer = 0.85;
+          for (const foe of this.entities) {
+            if (foe.side !== e.side && foe.hp > 0 && Math.abs(foe.x - e.x) < 260) {
+              foe.slowTimer = Math.max(foe.slowTimer, 1.3);
+            }
+          }
+        }
+      }
+
+      // Unit Support Passives (Drummer aura & Angel heal pulse)
+      if (e.kind === "unit" && def) {
         if (def.auraBuff) {
           e.auraTimer -= dt;
           if (e.auraTimer <= 0) {
@@ -834,7 +930,7 @@ export class BattleEngine {
         }
         const target = this.findNearestTarget(e);
         if (target && e.attackCd <= 0 && move === 0) {
-          this.executeEntityAttack(e, target, hasteMult);
+          this.executeEntityAttack(e, target, hasteMult * frenzyMult);
         }
         e.x = Math.max(LEFT_CASTLE_X + 60, Math.min(RIGHT_CASTLE_X - 60, e.x));
         continue;
@@ -842,7 +938,7 @@ export class BattleEngine {
 
       if (e.kind === "hero" && !e.manualControl && e.heroSkillCd <= 0) {
         const nearEnemies = this.entities.filter(
-          (o) => o.side !== e.side && o.hp > 0 && Math.abs(o.x - e.x) < e.range + 90
+          (o) => o.side !== e.side && o.hp > 0 && Math.abs(o.x - e.x) < e.range + 110
         );
         if (nearEnemies.length >= 1) {
           this.performHeroSkill(e);
@@ -856,11 +952,15 @@ export class BattleEngine {
 
       if (target) {
         if (e.attackCd <= 0) {
-          this.executeEntityAttack(e, target, hasteMult);
+          this.executeEntityAttack(e, target, hasteMult * frenzyMult);
+        }
+        // Nubian Flame-Chariot keeps charging forward while firing twin incendiary arrows!
+        if (def?.fireWhileMoving && Math.abs(target.x - e.x) > 72) {
+          e.x += dir * e.speed * 0.72 * hasteMult * dt;
         }
       } else if (distToCastle <= e.range + 12) {
         if (e.attackCd <= 0) {
-          this.executeCastleAttack(e, hasteMult);
+          this.executeCastleAttack(e, hasteMult * frenzyMult);
         }
       } else {
         e.x += dir * e.speed * hasteMult * dt;
@@ -879,9 +979,19 @@ export class BattleEngine {
           }
           const killerSide = this.getEnemySide(e.side);
           killerSide.unitsKilled += 1;
-          // Kill Gold drop (scaled by CW2 Gold Drop Bonus!)
-          const baseGoldDrop = e.kind === "hero" ? 35 : Math.max(5, Math.round((UNITS[e.unitId ?? "swordsman"].manaCost) * 0.14));
-          const goldDrop = Math.round(baseGoldDrop * killerSide.goldBonusMult);
+
+          // Check King Mansa Gold-Guard Passive (+15% +3%/skillLv Gold aura near Hero!)
+          let heroGoldMult = 1.0;
+          const mansaHero = this.entities.find(
+            (ally) => ally.side === killerSide.side && ally.kind === "hero" && ally.heroId === "mansa_guard" && ally.hp > 0
+          );
+          if (mansaHero && Math.abs(mansaHero.x - e.x) < 380) {
+            heroGoldMult += 0.15 + (mansaHero.heroSkillLevel - 1) * 0.03;
+          }
+
+          const baseGoldDrop =
+            e.kind === "hero" ? 35 : Math.max(5, Math.round(UNITS[e.unitId ?? "swordsman"].manaCost * 0.14));
+          const goldDrop = Math.round(baseGoldDrop * killerSide.goldBonusMult * heroGoldMult);
           killerSide.killGoldEarned += goldDrop;
           this.pushText(e.x, e.y - 46, `+${goldDrop}G`, "#ffd166", 0.85);
 
@@ -896,16 +1006,20 @@ export class BattleEngine {
   private findNearestTarget(attacker: BattleEntity): BattleEntity | null {
     const dir = attacker.side === "left" ? 1 : -1;
     let best: BattleEntity | null = null;
-    let bestDist = Infinity;
+    let bestScore = Infinity;
 
     for (const other of this.entities) {
       if (other.side === attacker.side || other.hp <= 0) continue;
       if (other.lane === "air" && !attacker.targetAir) continue;
       const dx = (other.x - attacker.x) * dir;
       if (dx < -28 || dx > attacker.range) continue;
-      const absD = Math.abs(other.x - attacker.x);
-      if (absD < bestDist) {
-        bestDist = absD;
+      let score = Math.abs(other.x - attacker.x);
+      // Eagle Sky-Dancer dives preferentially at enemy archers and flying units!
+      if (attacker.unitId === "eagle_dancer" && (other.lane === "air" || other.range > 140)) {
+        score *= 0.65;
+      }
+      if (score < bestScore) {
+        bestScore = score;
         best = other;
       }
     }
@@ -919,9 +1033,11 @@ export class BattleEngine {
     const dir = attacker.side === "left" ? 1 : -1;
     const def = attacker.unitId ? UNITS[attacker.unitId] : null;
     const dmgBoost = attacker.hasteBuffTimer > 0 ? 1.18 : 1.0;
-    const critChance = attacker.kind === "hero" || attacker.unitId === "assassin" ? 0.24 : 0.12;
-    const isCrit = Math.random() < critChance;
-    const finalAtk = Math.round(attacker.atk * dmgBoost * (isCrit ? 1.55 : 1.0));
+    const isCrit = Math.random() < attacker.critChance;
+    let finalAtk = Math.round(attacker.atk * dmgBoost * (isCrit ? 1.55 : 1.0));
+    if (attacker.heroId === "obsidian_gunner" && target.lane === "air") {
+      finalAtk = Math.round(finalAtk * 1.2);
+    }
 
     if (def?.suicideBomber) {
       this.applyAoEDamage(attacker.side, target.x, target.y, def.aoeRadius ?? 110, finalAtk, true, dir * 230, { stun: 0.4 });
@@ -933,9 +1049,60 @@ export class BattleEngine {
       return;
     }
 
+    // Yoruba Thunder-Shaman: Chain Lightning across 3 targets + brief stun!
+    if (def?.chainTargets && def.chainTargets > 1) {
+      const startX = attacker.x + dir * 20;
+      const startY = attacker.y - attacker.renderHeight * 0.55;
+      const chainList = this.entities
+        .filter((o) => o.side !== attacker.side && o.hp > 0 && Math.abs(o.x - target.x) < 190)
+        .sort((a, b) => Math.abs(a.x - target.x) - Math.abs(b.x - target.x))
+        .slice(0, def.chainTargets);
+      let prevX = startX;
+      let prevY = startY;
+      for (const ct of chainList) {
+        const ty = ct.y - ct.renderHeight * 0.45;
+        this.spawnLightningBeam(prevX, prevY, ct.x, ty);
+        this.recordNetEvent({ t: "bolt", x: prevX, y: prevY, tx: ct.x, ty, c: "#38d6f5" });
+        this.applyEntityDamage(ct, finalAtk, attacker.side, dir * 70, { isCrit, stun: 0.45 });
+        prevX = ct.x;
+        prevY = ty;
+      }
+      sfx.playLightning();
+      return;
+    }
+
+    // Quetzal Sun-Dragon: Sweeping Solar Breath AoE + Burn DoT!
+    if (def?.solarBreath) {
+      const startX = attacker.x + dir * 32;
+      const startY = attacker.y - attacker.renderHeight * 0.45;
+      this.projectiles.push({
+        uid: this.nextUid++,
+        side: attacker.side,
+        kind: "solar_breath",
+        x: startX,
+        y: startY,
+        vx: dir * 440,
+        vy: (target.y - startY) * 1.4,
+        gravity: 0,
+        damage: finalAtk,
+        aoeRadius: def.aoeRadius ?? 130,
+        targetAir: true,
+        pierce: 4,
+        color: "#fb923c",
+        life: 0.85,
+        hitIds: [],
+        burnDps: Math.round(finalAtk * 0.25),
+        knockbackForce: 145,
+      });
+      this.addShake(3.5);
+      sfx.playExplosion();
+      return;
+    }
+
     const projKind =
       def?.projectileType ??
-      (attacker.range > 130 ? (attacker.heroId === "mali_sage" ? "lightning" : "bullet") : null);
+      (attacker.range > 130 ? (attacker.heroId === "mali_sage" || attacker.heroId === "tlaloc_rain" ? "lightning" : "bullet") : null);
+
     if (projKind) {
       const startX = attacker.x + dir * 20;
       const startY = attacker.y - attacker.renderHeight * 0.55;
@@ -944,14 +1111,45 @@ export class BattleEngine {
 
       if (projKind === "lightning") {
         this.spawnLightningBeam(startX, startY, tx, ty);
-        this.applyAoEDamage(attacker.side, tx, ty, def?.aoeRadius ?? 82, finalAtk, true, dir * 75, { isCrit });
+        this.applyAoEDamage(attacker.side, tx, ty, def?.aoeRadius ?? 82, finalAtk, true, dir * 75, {
+          isCrit,
+          slow: attacker.heroId === "tlaloc_rain" ? 2.2 : 0,
+        });
         this.recordNetEvent({ t: "bolt", x: startX, y: startY, tx, ty, c: "#38d6f5" });
         sfx.playLightning();
+      } else if (projKind === "fire_arrow") {
+        // Nubian Flame-Chariot twin incendiary arrows!
+        for (const offset of [-0.07, 0.07]) {
+          const dx = tx - startX;
+          const dy = ty - startY;
+          const dist = Math.max(1, Math.hypot(dx, dy));
+          const speed = 540;
+          this.projectiles.push({
+            uid: this.nextUid++,
+            side: attacker.side,
+            kind: "fire_arrow",
+            x: startX,
+            y: startY,
+            vx: (dx / dist) * speed,
+            vy: (dy / dist) * speed - Math.min(95, dist * 0.26) + offset * 280,
+            gravity: 340,
+            damage: Math.round(finalAtk * 0.65),
+            aoeRadius: 26,
+            targetAir: true,
+            pierce: 1,
+            color: "#ff7315",
+            life: 1.5,
+            hitIds: [],
+            burnDps: Math.round(finalAtk * 0.25),
+            knockbackForce: 70,
+          });
+        }
+        sfx.playBowTwang();
       } else {
         const dx = tx - startX;
         const dy = ty - startY;
         const dist = Math.max(1, Math.hypot(dx, dy));
-        const speed = projKind === "bullet" ? 660 : 480;
+        const speed = projKind === "bullet" ? 660 : projKind === "poison_dart" ? 560 : 480;
         const arcLift = projKind === "arrow" ? -Math.min(130, dist * 0.35) : 0;
         this.projectiles.push({
           uid: this.nextUid++,
@@ -969,6 +1167,7 @@ export class BattleEngine {
           color: attacker.accentColor,
           life: 1.6,
           hitIds: [],
+          poisonDps: def?.poisonDps ? Math.round(def.poisonDps * (1 + (attacker.level - 1) * 0.12)) : 0,
           knockbackForce: isCrit ? 120 : 65,
         });
         if (projKind === "bullet") sfx.playGunshot();
@@ -977,19 +1176,26 @@ export class BattleEngine {
       return;
     }
 
+    // Melee strike (Single, Trample/Golem AoE, Berserker Lifesteal, Jaguar Burn)
     if (def?.aoeRadius) {
-      this.applyAoEDamage(attacker.side, target.x, target.y, def.aoeRadius, finalAtk, false, dir * 185, {
+      this.applyAoEDamage(attacker.side, target.x, target.y, def.aoeRadius, finalAtk, false, dir * 200, {
         isCrit,
-        stun: 0.3,
+        stun: attacker.unitId === "war_rhino" ? 0.45 : 0.3,
       });
       this.spawnRing(target.x, target.y - 12, attacker.accentColor, def.aoeRadius);
-      this.addShake(4);
+      this.addShake(4.5);
       sfx.playExplosion();
     } else {
-      this.applyEntityDamage(target, finalAtk, attacker.side, dir * (isCrit ? 155 : 88), {
+      const dealt = this.applyEntityDamage(target, finalAtk, attacker.side, dir * (isCrit ? 155 : 88), {
         isCrit,
         stun: isCrit ? 0.18 : 0,
+        burnDps: attacker.heroId === "aztec_jaguar" ? 16 : 0,
       });
+      if (def?.lifesteal && dealt > 0) {
+        const heal = Math.max(2, Math.round(dealt * def.lifesteal));
+        attacker.hp = Math.min(attacker.maxHp, attacker.hp + heal);
+        this.pushText(attacker.x, attacker.y - attacker.renderHeight - 4, `+${heal}`, "#4ade80", 0.78);
+      }
       sfx.playSwordClash();
     }
   }
@@ -1000,8 +1206,9 @@ export class BattleEngine {
 
     const enemySide = this.getEnemySide(attacker.side);
     const shieldMult = enemySide.castleShieldTimer > 0 ? 0.45 : 1.0;
+    const armorMult = 1 - (enemySide.castleArmorDr ?? 0);
     const def = attacker.unitId ? UNITS[attacker.unitId] : null;
-    const dmg = Math.max(1, Math.round(attacker.atk * shieldMult));
+    const dmg = Math.max(1, Math.round(attacker.atk * shieldMult * armorMult));
 
     enemySide.castleHp = Math.max(0, enemySide.castleHp - dmg);
     this.getSide(attacker.side).damageDealt += dmg;
@@ -1041,31 +1248,32 @@ export class BattleEngine {
     if (!hero.heroId) return;
     const def = HEROES[hero.heroId];
     const st = this.getSide(hero.side);
-    const stats = computeHeroStats(hero.heroId, hero.level, st.loadout.hero.stats);
-    hero.heroSkillCd = def.skillCooldown;
+    const skillLv = hero.heroSkillLevel || 1;
+    const stats = computeHeroStats(hero.heroId, hero.level, st.loadout.hero.stats, skillLv);
+    hero.heroSkillCd = stats.skillCooldown;
     hero.attackAnim = 1.0;
 
     const dir = hero.side === "left" ? 1 : -1;
     const skillDmg = Math.round(hero.atk * 2.25 * stats.skillPower);
 
     this.pushText(hero.x, hero.y - 110, def.skillName.toUpperCase() + "!", def.accentColor, 1.2);
-    this.spawnRing(hero.x, hero.y - 36, def.accentColor, 125);
+    this.spawnRing(hero.x, hero.y - 36, def.accentColor, 130);
     this.addShake(6);
     triggerHaptic(18);
     this.recordNetEvent({ t: "skill", x: hero.x, y: hero.y - 36, c: def.accentColor, v: def.skillName });
 
     if (hero.heroId === "classic_hero") {
-      this.applyAoEDamage(hero.side, hero.x, hero.y, 140, skillDmg, true, dir * 210, { isCrit: true, stun: 0.3 });
+      this.applyAoEDamage(hero.side, hero.x, hero.y, 145, skillDmg, true, dir * 210, { isCrit: true, stun: 0.3 });
       sfx.playSwordClash();
     } else if (hero.heroId === "aztec_jaguar") {
       hero.x = Math.max(LEFT_CASTLE_X + 70, Math.min(RIGHT_CASTLE_X - 70, hero.x + dir * 125));
-      this.applyAoEDamage(hero.side, hero.x, hero.y, 130, skillDmg, true, dir * 220, { burnDps: 22, isCrit: true });
+      this.applyAoEDamage(hero.side, hero.x, hero.y, 135, skillDmg, true, dir * 220, { burnDps: 24, isCrit: true });
       sfx.playExplosion();
     } else if (hero.heroId === "zulu_lion") {
       const heal = Math.round(hero.maxHp * 0.16);
       hero.hp = Math.min(hero.maxHp, hero.hp + heal);
       this.pushText(hero.x, hero.y - 84, `+${heal}`, "#4ade80", 1.0);
-      this.applyAoEDamage(hero.side, hero.x + dir * 60, hero.y, 150, Math.round(skillDmg * 0.9), false, dir * 270, {
+      this.applyAoEDamage(hero.side, hero.x + dir * 60, hero.y, 155, Math.round(skillDmg * 0.9), false, dir * 270, {
         stun: 0.45,
       });
       sfx.playWarDrum();
@@ -1104,6 +1312,27 @@ export class BattleEngine {
         this.recordNetEvent({ t: "bolt", x: hero.x, y: hero.y - 70, tx: t.x, ty: t.y - 25, c: "#38d6f5" });
       }
       sfx.playLightning();
+    } else if (hero.heroId === "mansa_guard") {
+      // Golden Aegis: Temporary invulnerability shield + heavy golden AoE shockwave!
+      hero.invulnTimer = 3.5 + (skillLv - 1) * 0.5;
+      this.spawnRing(hero.x, hero.y - 40, "#facc15", 175);
+      this.applyAoEDamage(hero.side, hero.x, hero.y, 175, Math.round(skillDmg * 0.95), true, dir * 280, {
+        isCrit: true,
+        stun: 0.5,
+      });
+      sfx.playWarDrum();
+    } else if (hero.heroId === "tlaloc_rain") {
+      // Monsoon Strike: 5 tracking lightning bolts across the battlefield + chill & stun!
+      const enemies = this.entities
+        .filter((o) => o.side !== hero.side && o.hp > 0)
+        .sort((a, b) => Math.abs(a.x - hero.x) - Math.abs(b.x - hero.x))
+        .slice(0, 5);
+      for (const t of enemies) {
+        this.applyEntityDamage(t, Math.round(skillDmg * 0.82), hero.side, dir * 100, { slow: 3.0, stun: 0.45 });
+        this.spawnLightningBeam(t.x + (Math.random() - 0.5) * 28, 12, t.x, t.y - 26);
+        this.recordNetEvent({ t: "bolt", x: t.x, y: 12, tx: t.x, ty: t.y - 26, c: "#2dd4bf" });
+      }
+      sfx.playLightning();
     }
   }
 
@@ -1115,7 +1344,7 @@ export class BattleEngine {
     damage: number,
     hitAir: boolean,
     knockbackVx: number,
-    fx?: { isCrit?: boolean; burnDps?: number; slow?: number; stun?: number }
+    fx?: { isCrit?: boolean; burnDps?: number; poisonDps?: number; slow?: number; stun?: number }
   ) {
     for (const other of this.entities) {
       if (other.side === attackerSide || other.hp <= 0) continue;
@@ -1132,8 +1361,13 @@ export class BattleEngine {
     rawDamage: number,
     attackerSide: Side,
     knockbackVx: number,
-    fx?: { isCrit?: boolean; burnDps?: number; slow?: number; stun?: number }
-  ) {
+    fx?: { isCrit?: boolean; burnDps?: number; poisonDps?: number; slow?: number; stun?: number }
+  ): number {
+    if (target.invulnTimer > 0) {
+      this.pushText(target.x, target.y - target.renderHeight - 6, "AEGIS!", "#facc15", 0.85);
+      return 0;
+    }
+
     const dmg = Math.max(1, Math.round(rawDamage * (1 - target.defReduction)));
     target.hp -= dmg;
     target.hitFlash = 0.14;
@@ -1144,6 +1378,12 @@ export class BattleEngine {
       target.burnTimer = Math.max(target.burnTimer, 3.6);
       target.burnDps = Math.max(target.burnDps, fx.burnDps);
       this.pushText(target.x, target.y - target.renderHeight - 16, "BURN!", "#ff7315", 0.82);
+    }
+    if (fx?.poisonDps && fx.poisonDps > 0) {
+      target.poisonStacks = Math.min(5, target.poisonStacks + 1);
+      target.poisonTimer = 4.2;
+      target.poisonDpsPerStack = Math.max(target.poisonDpsPerStack, fx.poisonDps);
+      this.pushText(target.x, target.y - target.renderHeight - 16, `POISON ×${target.poisonStacks}`, "#22e58b", 0.8);
     }
     if (fx?.slow && fx.slow > 0) {
       target.slowTimer = Math.max(target.slowTimer, fx.slow);
@@ -1158,7 +1398,13 @@ export class BattleEngine {
     } else {
       this.pushText(target.x + (Math.random() - 0.5) * 14, target.y - target.renderHeight - 4, `${dmg}`, "#ffffff", 0.9);
     }
-    this.spawnHitSparks(target.x, target.y - target.renderHeight * 0.5, fx?.isCrit ? "#ffd166" : target.accentColor, fx?.isCrit ? 7 : 4);
+    this.spawnHitSparks(
+      target.x,
+      target.y - target.renderHeight * 0.5,
+      fx?.isCrit ? "#ffd166" : target.accentColor,
+      fx?.isCrit ? 7 : 4
+    );
+    return dmg;
   }
 
   private stepProjectiles(dt: number) {
@@ -1172,7 +1418,6 @@ export class BattleEngine {
       p.x += p.vx * dt;
       p.y += p.vy * dt;
 
-      // Trail particles for Evolving Bow Power Tiers (Fire / Frost / Solar Missile)
       if (p.kind === "fire_arrow" && Math.random() < 0.65) {
         this.particles.push({
           x: p.x,
@@ -1197,16 +1442,28 @@ export class BattleEngine {
           maxLife: 0.24,
           kind: "frost",
         });
-      } else if (p.kind === "solar_missile") {
+      } else if (p.kind === "poison_dart" && Math.random() < 0.55) {
         this.particles.push({
           x: p.x,
           y: p.y,
-          vx: -p.vx * 0.12,
-          vy: -p.vy * 0.12,
-          size: 5,
+          vx: (Math.random() - 0.5) * 15,
+          vy: -10,
+          size: 3,
+          color: "#22e58b",
+          life: 0.22,
+          maxLife: 0.22,
+          kind: "poison",
+        });
+      } else if (p.kind === "solar_missile" || p.kind === "solar_breath") {
+        this.particles.push({
+          x: p.x,
+          y: p.y,
+          vx: -p.vx * 0.12 + (Math.random() - 0.5) * 35,
+          vy: -p.vy * 0.12 + (Math.random() - 0.5) * 35,
+          size: p.kind === "solar_breath" ? 7.5 : 5,
           color: Math.random() < 0.5 ? "#ffd166" : "#ff4d2e",
-          life: 0.26,
-          maxLife: 0.26,
+          life: 0.28,
+          maxLife: 0.28,
           kind: "ember",
         });
       }
@@ -1245,16 +1502,17 @@ export class BattleEngine {
           const kbDir = Math.sign(p.vx) || (p.side === "left" ? 1 : -1);
           const kb = kbDir * (p.knockbackForce ?? 75);
           const fx = {
-            isCrit: p.kind === "solar_missile",
+            isCrit: p.kind === "solar_missile" || p.kind === "solar_breath",
             burnDps: p.burnDps,
+            poisonDps: p.poisonDps,
             slow: p.slowDuration,
             stun: p.stunDuration,
           };
           if (p.aoeRadius > 0) {
             this.applyAoEDamage(p.side, p.x, p.y, p.aoeRadius, p.damage, p.targetAir, kb, fx);
             this.spawnRing(p.x, p.y, p.color, p.aoeRadius);
-            if (p.kind === "solar_missile") {
-              this.addShake(6.5);
+            if (p.kind === "solar_missile" || p.kind === "solar_breath") {
+              this.addShake(6);
               this.recordNetEvent({ t: "aoe", x: p.x, y: p.y, c: "#ff5c28" });
               sfx.playExplosion();
             }
@@ -1276,7 +1534,8 @@ export class BattleEngine {
         (p.side === "left" && p.x >= enemyFront) || (p.side === "right" && p.x <= enemyFront);
       if (hitCastle && p.y > GROUND_Y - 210 && p.y < GROUND_Y + 10) {
         const enemySide = this.getEnemySide(p.side);
-        const dmg = Math.max(1, Math.round(p.damage * (enemySide.castleShieldTimer > 0 ? 0.45 : 1)));
+        const armorMult = 1 - (enemySide.castleArmorDr ?? 0);
+        const dmg = Math.max(1, Math.round(p.damage * (enemySide.castleShieldTimer > 0 ? 0.45 : 1) * armorMult));
         enemySide.castleHp = Math.max(0, enemySide.castleHp - dmg);
         this.getSide(p.side).damageDealt += dmg;
         if (p.fromCastleBow) this.getSide(p.side).arrowsLanded += 1;
@@ -1351,16 +1610,14 @@ export class BattleEngine {
     this.stepParticlesAndText(dt);
   }
 
-  // --- Effects Helpers ---
-
   private pushText(x: number, y: number, text: string, color: string, scale = 1) {
-    if (this.floatingTexts.length > 52) this.floatingTexts.shift();
+    if (this.floatingTexts.length > 56) this.floatingTexts.shift();
     this.floatingTexts.push({ x, y, vy: -42, text, color, life: 0.85, maxLife: 0.85, scale });
   }
 
   private spawnHitSparks(x: number, y: number, color: string, count: number) {
     for (let i = 0; i < count; i++) {
-      if (this.particles.length > 160) this.particles.shift();
+      if (this.particles.length > 170) this.particles.shift();
       const a = Math.random() * Math.PI * 2;
       const sp = 50 + Math.random() * 140;
       this.particles.push({
@@ -1436,9 +1693,10 @@ export class BattleEngine {
       ab: s.autoBowEnabled,
       abc: s.autoBowCooling,
       mn: Math.round(s.mana),
-      ml: s.manaLevel,
-      mm: s.maxMana,
+      ml: Math.max(1, s.manaLevel),
+      mm: Math.max(100, Math.round(s.maxMana)),
       mr: Math.round(s.manaRegen * (this.suddenDeath ? 2 : 1)),
+      mbc: s.manaBoosterCostMult,
       uc: { ...s.unitCooldowns },
       sc: { ...s.skillCooldowns },
       hr: Number(s.heroRespawnCd.toFixed(1)),
@@ -1475,7 +1733,12 @@ export class BattleEngine {
         rh: e.renderHeight,
         ac: e.accentColor,
         hb: e.hasteBuffTimer > 0 ? 1 : 0,
-        st: (e.burnTimer > 0 ? 1 : 0) | (e.slowTimer > 0 ? 2 : 0) | (e.stunTimer > 0 ? 4 : 0),
+        st:
+          (e.burnTimer > 0 ? 1 : 0) |
+          (e.slowTimer > 0 ? 2 : 0) |
+          (e.stunTimer > 0 ? 4 : 0) |
+          (e.poisonStacks > 0 ? 8 : 0) |
+          (e.invulnTimer > 0 ? 16 : 0),
       })),
       projectiles: this.projectiles.map((p) => ({
         u: p.uid,
@@ -1498,26 +1761,33 @@ export class BattleEngine {
     this.winner = snap.winner;
 
     const applySide = (dst: SideBattleState, src: CompactBattleSnapshot["left"]) => {
-      dst.castleHp = src.hp;
-      dst.castleMaxHp = src.mhp;
-      dst.castleTier = src.ct;
-      dst.castleShieldTimer = src.cs;
-      dst.bowEnergy = src.be;
-      dst.bowMaxEnergy = src.bme;
-      dst.bowAimAngle = src.ba;
-      dst.bowTier = src.bt;
-      dst.autoBowEnabled = src.ab;
-      dst.autoBowCooling = src.abc;
-      dst.mana = src.mn;
-      dst.manaLevel = src.ml;
-      dst.maxMana = src.mm;
-      dst.manaRegen = src.mr;
-      dst.unitCooldowns = src.uc;
-      dst.skillCooldowns = src.sc;
-      dst.heroRespawnCd = src.hr;
-      dst.heroAlive = src.ha;
-      dst.heroManualMode = src.hm;
-      dst.hasteGlobalTimer = src.hg;
+      if (!src) return;
+      if (Number.isFinite(src.hp)) dst.castleHp = src.hp;
+      if (Number.isFinite(src.mhp) && src.mhp > 0) dst.castleMaxHp = src.mhp;
+      if (src.ct) dst.castleTier = src.ct;
+      if (Number.isFinite(src.cs)) dst.castleShieldTimer = src.cs;
+      if (Number.isFinite(src.be)) dst.bowEnergy = src.be;
+      if (Number.isFinite(src.bme) && src.bme > 0) dst.bowMaxEnergy = src.bme;
+      if (Number.isFinite(src.ba)) dst.bowAimAngle = src.ba;
+      if (src.bt) dst.bowTier = src.bt;
+      if (typeof src.ab === "boolean") dst.autoBowEnabled = src.ab;
+      if (typeof src.abc === "boolean") dst.autoBowCooling = src.abc;
+
+      // Hard invariant on Guest mirror: manaLevel never regresses to 0; mana never NaN
+      if (Number.isFinite(src.ml) && src.ml >= 1) {
+        dst.manaLevel = Math.max(dst.manaLevel, src.ml);
+      }
+      if (Number.isFinite(src.mm) && src.mm >= 100) dst.maxMana = src.mm;
+      if (Number.isFinite(src.mr) && src.mr > 0) dst.manaRegen = src.mr;
+      if (Number.isFinite(src.mn) && src.mn >= 0) dst.mana = Math.min(dst.maxMana, src.mn);
+      if (Number.isFinite(src.mbc) && src.mbc > 0) dst.manaBoosterCostMult = src.mbc;
+
+      if (src.uc) dst.unitCooldowns = src.uc;
+      if (src.sc) dst.skillCooldowns = src.sc;
+      if (Number.isFinite(src.hr)) dst.heroRespawnCd = src.hr;
+      dst.heroAlive = Boolean(src.ha);
+      dst.heroManualMode = Boolean(src.hm);
+      if (Number.isFinite(src.hg)) dst.hasteGlobalTimer = src.hg;
       dst.activeEmote = src.em ? { emote: src.em, timer: src.emt } : null;
     };
 
@@ -1541,6 +1811,8 @@ export class BattleEngine {
         existing.burnTimer = ce.st & 1 ? 1 : 0;
         existing.slowTimer = ce.st & 2 ? 1 : 0;
         existing.stunTimer = ce.st & 4 ? 1 : 0;
+        existing.poisonStacks = ce.st & 8 ? 1 : 0;
+        existing.invulnTimer = ce.st & 16 ? 1 : 0;
         if (Math.abs(existing.x - ce.x) > 150) {
           existing.x = ce.x;
           existing.y = ce.y;
@@ -1562,6 +1834,7 @@ export class BattleEngine {
           hp: ce.hp,
           maxHp: ce.mhp,
           atk: 0,
+          critChance: 0.1,
           defReduction: 0,
           range: 40,
           speed: 60,
@@ -1578,9 +1851,15 @@ export class BattleEngine {
           burnTimer: ce.st & 1 ? 1 : 0,
           burnDps: 0,
           burnTickAcc: 0,
+          poisonStacks: ce.st & 8 ? 1 : 0,
+          poisonTimer: ce.st & 8 ? 1 : 0,
+          poisonDpsPerStack: 0,
+          poisonTickAcc: 0,
           slowTimer: ce.st & 2 ? 1 : 0,
           stunTimer: ce.st & 4 ? 1 : 0,
+          invulnTimer: ce.st & 16 ? 1 : 0,
           heroSkillCd: ce.hs,
+          heroSkillLevel: 1,
           spriteKey: ce.sk,
           renderHeight: ce.rh,
           accentColor: ce.ac,
@@ -1597,7 +1876,8 @@ export class BattleEngine {
       y: cp.y,
       vx: cp.vx,
       vy: cp.vy,
-      gravity: cp.k === "bow_arrow" || cp.k === "arrow" || cp.k === "fire_arrow" || cp.k === "frost_arrow" ? 420 : 0,
+      gravity:
+        cp.k === "bow_arrow" || cp.k === "arrow" || cp.k === "fire_arrow" || cp.k === "frost_arrow" ? 420 : 0,
       damage: 0,
       aoeRadius: 0,
       targetAir: true,

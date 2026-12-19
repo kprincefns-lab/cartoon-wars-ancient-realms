@@ -90,6 +90,7 @@ interface HudSnapshot {
   maxMana: number;
   manaLevel: number;
   manaRegen: number;
+  manaUpgradeCost: number;
   bowEnergy: number;
   bowMaxEnergy: number;
   bowTier: BowTierId;
@@ -111,12 +112,18 @@ declare global {
       forceSuddenDeath: () => void;
       setBowLevel: (lv: number) => void;
       forceVictory: (winner: Side) => void;
+      killAllAllies: () => void;
+      grantMana: (amount: number) => void;
       getState: () => {
         autoBowEnabled: boolean;
         autoBowCooling: boolean;
         bowEnergy: number;
         bowMaxEnergy: number;
         bowTier: BowTierId;
+        mana: number;
+        maxMana: number;
+        manaLevel: number;
+        allyCount: number;
         arrowsLanded: number;
         projectiles: number;
         suddenDeath: boolean;
@@ -195,6 +202,7 @@ export function BattleView({
     maxMana: 200,
     manaLevel: 1,
     manaRegen: 17,
+    manaUpgradeCost: 95,
     bowEnergy: 100,
     bowMaxEnergy: 100,
     bowTier: initialBowTier.id,
@@ -224,31 +232,63 @@ export function BattleView({
     };
   }, []);
 
+  // Freeze initial match configuration in a ref so toggling AUTO BOW, Mute, or progress NEVER resets BattleEngine mid-match!
+  const initCfgRef = useRef({
+    mode,
+    arena,
+    leftLoadout,
+    rightLoadout,
+    aiEnabled,
+    aiIntervalSec,
+    isGuest,
+    localSide,
+    autoBowInitial,
+    peerManager,
+  });
+  initCfgRef.current = {
+    mode,
+    arena,
+    leftLoadout,
+    rightLoadout,
+    aiEnabled,
+    aiIntervalSec,
+    isGuest,
+    localSide,
+    autoBowInitial,
+    peerManager,
+  };
+
   const resetEngine = useCallback(() => {
+    const cfg = initCfgRef.current;
     rewardClaimedRef.current = false;
     setRewards(null);
     setSummaryStats(null);
     setRematchRequested(false);
     setPaused(false);
     pausedRef.current = false;
-    cameraXRef.current = localSide === "left" ? 0 : Math.max(0, WORLD_WIDTH - 920);
+    cameraXRef.current = cfg.localSide === "left" ? 0 : Math.max(0, WORLD_WIDTH - 920);
 
     const eng = new BattleEngine({
-      mode,
-      arena,
-      leftLoadout: { ...leftLoadout, autoBowInitial: localSide === "left" ? autoBowInitial : leftLoadout.autoBowInitial },
-      rightLoadout: { ...rightLoadout, autoBowInitial: localSide === "right" ? autoBowInitial : rightLoadout.autoBowInitial },
-      aiEnabled,
-      aiIntervalSec,
-      isGuestMirror: isGuest,
+      mode: cfg.mode,
+      arena: cfg.arena,
+      leftLoadout: {
+        ...cfg.leftLoadout,
+        autoBowInitial: cfg.localSide === "left" ? cfg.autoBowInitial : cfg.leftLoadout.autoBowInitial,
+      },
+      rightLoadout: {
+        ...cfg.rightLoadout,
+        autoBowInitial: cfg.localSide === "right" ? cfg.autoBowInitial : cfg.rightLoadout.autoBowInitial,
+      },
+      aiEnabled: cfg.aiEnabled,
+      aiIntervalSec: cfg.aiIntervalSec,
+      isGuestMirror: cfg.isGuest,
     });
     engineRef.current = eng;
 
-    // Sync Guest's initial autoBow preference to Host on match start
-    if (isGuest && peerManager?.isConnected()) {
-      peerManager.sendToHost({ type: "SET_AUTO_BOW", enabled: autoBowInitial });
+    if (cfg.isGuest && cfg.peerManager?.isConnected()) {
+      cfg.peerManager.sendToHost({ type: "SET_AUTO_BOW", enabled: cfg.autoBowInitial });
     }
-  }, [mode, arena, leftLoadout, rightLoadout, aiEnabled, aiIntervalSec, isGuest, localSide, autoBowInitial, peerManager]);
+  }, []);
 
   useEffect(() => {
     assets.preloadAll();
@@ -274,6 +314,19 @@ export function BattleView({
         if (w === "left") eng.right.castleHp = 0;
         else eng.left.castleHp = 0;
       },
+      killAllAllies: () => {
+        const eng = engineRef.current;
+        if (!eng) return;
+        for (const e of eng.entities) {
+          if (e.side === localSide) e.hp = 0;
+        }
+      },
+      grantMana: (amount: number) => {
+        const eng = engineRef.current;
+        if (!eng) return;
+        const st = eng.getSide(localSide);
+        st.mana = Math.min(st.maxMana, st.mana + amount);
+      },
       getState: () => {
         const eng = engineRef.current;
         const st = eng?.getSide(localSide);
@@ -283,6 +336,10 @@ export function BattleView({
           bowEnergy: Math.round(st?.bowEnergy ?? 0),
           bowMaxEnergy: Math.round(st?.bowMaxEnergy ?? 100),
           bowTier: st?.bowTier ?? "single",
+          mana: Math.floor(st?.mana ?? 0),
+          maxMana: Math.floor(st?.maxMana ?? 200),
+          manaLevel: st?.manaLevel ?? 1,
+          allyCount: eng?.entities.filter((e) => e.side === localSide && e.hp > 0).length ?? 0,
           arrowsLanded: st?.arrowsLanded ?? 0,
           projectiles: eng?.projectiles.length ?? 0,
           suddenDeath: eng?.suddenDeath ?? false,
@@ -486,6 +543,7 @@ export function BattleView({
           maxMana: myState.maxMana,
           manaLevel: myState.manaLevel,
           manaRegen: Math.round(myState.manaRegen * (eng.suddenDeath ? 2 : 1)),
+          manaUpgradeCost: eng.getManaUpgradeCost(localSide),
           bowEnergy: Math.floor(myState.bowEnergy),
           bowMaxEnergy: Math.floor(myState.bowMaxEnergy),
           bowTier: myState.bowTier,
@@ -758,8 +816,7 @@ export function BattleView({
     setZoomUi(next);
   };
 
-  const nextManaInfo = hud.manaLevel < MANA_LEVELS.length ? MANA_LEVELS[hud.manaLevel - 1] : null;
-  const canUpgradeMana = Boolean(nextManaInfo && hud.mana >= nextManaInfo.upgradeCost);
+  const canUpgradeMana = hud.manaLevel < MANA_LEVELS.length && hud.manaUpgradeCost > 0 && hud.mana >= hud.manaUpgradeCost;
   const bowEnergyPct = Math.round((hud.bowEnergy / Math.max(1, hud.bowMaxEnergy)) * 100);
   const bowTierLabel = hud.bowTier.toUpperCase();
   const mm = String(Math.floor(hud.timeSec / 60)).padStart(1, "0");
@@ -1107,7 +1164,7 @@ export function BattleView({
             {hud.mana} / {hud.maxMana}
           </div>
           <div className="text-[9px] font-extrabold uppercase opacity-90">
-            {nextManaInfo ? `BOOST (${nextManaInfo.upgradeCost}M)` : "MAX LEVEL"}
+            {hud.manaLevel < MANA_LEVELS.length ? `BOOST (${hud.manaUpgradeCost}M)` : "MAX LEVEL"}
           </div>
         </button>
 

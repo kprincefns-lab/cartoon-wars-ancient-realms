@@ -12,7 +12,9 @@ import {
   buildCampaignEnemyLoadout,
   buildLoadout,
   CAMPAIGN_STAGES,
+  computeMiscMetrics,
   createInitialProgress,
+  getHeroXpToNext,
 } from "@/game/data";
 import { loadProgress, saveProgress } from "@/game/storage";
 import {
@@ -139,17 +141,41 @@ export default function HomePage() {
       }
 
       const totalGold = rewardGold + (result.killGold || 0);
+      const earnedXp = result.won ? 95 : 40;
 
       setProgress((prev) => {
+        const miscM = computeMiscMetrics(prev.misc);
+        const bonusStone = Math.random() < miscM.stoneDropChance ? 1 : 0;
         const nextStage =
           result.won && result.mode === "campaign" && result.stageNumber
             ? Math.min(CAMPAIGN_STAGES.length, Math.max(prev.highestStage, result.stageNumber + 1))
             : prev.highestStage;
+
+        // Grant Hero XP & auto-level up active Hero!
+        const activeHeroId = prev.equippedHero;
+        const curHero = prev.heroes[activeHeroId];
+        let nextHero = curHero;
+        if (curHero && curHero.unlocked) {
+          let xp = curHero.xp + earnedXp;
+          let level = curHero.level;
+          let pts = curHero.unspentPoints;
+          while (level < 20 && xp >= getHeroXpToNext(level)) {
+            xp -= getHeroXpToNext(level);
+            level += 1;
+            pts += 3;
+          }
+          nextHero = { ...curHero, xp, level, unspentPoints: pts };
+        }
+
         const updated: PlayerProgress = {
           ...prev,
           gold: prev.gold + totalGold,
-          stones: prev.stones + rewardStones,
+          stones: prev.stones + rewardStones + bonusStone,
           highestStage: nextStage,
+          heroes: {
+            ...prev.heroes,
+            [activeHeroId]: nextHero,
+          },
         };
         saveProgress(updated);
         return updated;

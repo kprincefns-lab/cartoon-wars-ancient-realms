@@ -235,6 +235,7 @@ export function Lobby2P({
         ? {
             ...guestLoadout,
             castleHpLv: 4,
+            castleArmorLv: 3,
             bowDamageLv: 4,
             bowRangeLv: 4,
             bowRateLv: 4,
@@ -245,11 +246,14 @@ export function Lobby2P({
               goldBonusLevel: 2,
               baseMaxManaLevel: 2,
               baseManaRegenLevel: 2,
+              manaBoosterEffLevel: 2,
+              stoneDropLevel: 1,
             },
             deck: guestLoadout.deck.map((d) => ({ ...d, level: 5, tech: 2 })),
             hero: {
               ...guestLoadout.hero,
               level: 5,
+              skillLevel: 2,
               stats: { hp: 3, atk: 3, def: 2, spd: 2, skill: 2 },
             },
           }

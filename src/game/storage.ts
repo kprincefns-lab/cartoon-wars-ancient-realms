@@ -62,7 +62,7 @@ function mergeWithDefaults(partial: Partial<PlayerProgress>): PlayerProgress {
       if (partial.units[id]) {
         units[id] = {
           unlocked: Boolean(partial.units[id].unlocked),
-          level: Math.max(1, Math.min(15, Number(partial.units[id].level) || 1)),
+          level: Math.max(1, Math.min(20, Number(partial.units[id].level) || 1)),
           tech: ([1, 2, 3].includes(partial.units[id].tech) ? partial.units[id].tech : 1) as 1 | 2 | 3,
         };
       }
@@ -76,7 +76,9 @@ function mergeWithDefaults(partial: Partial<PlayerProgress>): PlayerProgress {
         heroes[id] = {
           unlocked: Boolean(h.unlocked),
           level: Math.max(1, Math.min(20, Number(h.level) || 1)),
+          xp: Math.max(0, Number(h.xp) || 0),
           unspentPoints: Math.max(0, Number(h.unspentPoints) || 0),
+          skillLevel: Math.max(1, Math.min(5, Number(h.skillLevel) || 1)),
           stats: {
             hp: Math.max(0, Number(h.stats?.hp) || 0),
             atk: Math.max(0, Number(h.stats?.atk) || 0),
@@ -100,21 +102,24 @@ function mergeWithDefaults(partial: Partial<PlayerProgress>): PlayerProgress {
   return {
     ...base,
     ...partial,
-    version: 2,
+    version: 3,
     autoBowEnabled: typeof partial.autoBowEnabled === "boolean" ? partial.autoBowEnabled : base.autoBowEnabled,
     castle: {
       hpLevel: Math.max(1, Math.min(15, Number(partial.castle?.hpLevel) || 1)),
+      armorLevel: Math.max(1, Math.min(10, Number(partial.castle?.armorLevel) || 1)),
       bowDamageLevel: Math.max(1, Math.min(20, Number(partial.castle?.bowDamageLevel) || 1)),
-      bowRangeLevel: Math.max(1, Math.min(15, Number(partial.castle?.bowRangeLevel) || 1)),
-      bowRateLevel: Math.max(1, Math.min(15, Number(partial.castle?.bowRateLevel) || 1)),
-      maxEnergyLevel: Math.max(1, Math.min(15, Number(partial.castle?.maxEnergyLevel) || 1)),
-      energyRegenLevel: Math.max(1, Math.min(15, Number(partial.castle?.energyRegenLevel) || 1)),
+      bowRangeLevel: Math.max(1, Math.min(10, Number(partial.castle?.bowRangeLevel) || 1)),
+      bowRateLevel: Math.max(1, Math.min(10, Number(partial.castle?.bowRateLevel) || 1)),
+      maxEnergyLevel: Math.max(1, Math.min(10, Number(partial.castle?.maxEnergyLevel) || 1)),
+      energyRegenLevel: Math.max(1, Math.min(10, Number(partial.castle?.energyRegenLevel) || 1)),
     },
     misc: {
       unitCooldownLevel: Math.max(1, Math.min(10, Number(partial.misc?.unitCooldownLevel) || 1)),
       goldBonusLevel: Math.max(1, Math.min(10, Number(partial.misc?.goldBonusLevel) || 1)),
-      baseMaxManaLevel: Math.max(1, Math.min(10, Number(partial.misc?.baseMaxManaLevel) || 1)),
-      baseManaRegenLevel: Math.max(1, Math.min(10, Number(partial.misc?.baseManaRegenLevel) || 1)),
+      baseMaxManaLevel: Math.max(1, Math.min(15, Number(partial.misc?.baseMaxManaLevel) || 1)),
+      baseManaRegenLevel: Math.max(1, Math.min(15, Number(partial.misc?.baseManaRegenLevel) || 1)),
+      manaBoosterEffLevel: Math.max(1, Math.min(10, Number(partial.misc?.manaBoosterEffLevel) || 1)),
+      stoneDropLevel: Math.max(1, Math.min(5, Number(partial.misc?.stoneDropLevel) || 1)),
     },
     units,
     heroes,

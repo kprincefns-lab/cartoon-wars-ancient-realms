@@ -19,14 +19,24 @@ export type UnitId =
   | "angel"
   | "aircraft"
   | "drummer"
-  | "bomber";
+  | "bomber"
+  | "eagle_dancer"
+  | "impi_wall"
+  | "blowgunner"
+  | "war_rhino"
+  | "berserker"
+  | "flame_chariot"
+  | "thunder_shaman"
+  | "sun_dragon";
 
 export type HeroId =
   | "classic_hero"
   | "aztec_jaguar"
   | "zulu_lion"
   | "obsidian_gunner"
-  | "mali_sage";
+  | "mali_sage"
+  | "mansa_guard"
+  | "tlaloc_rain";
 
 export type SkillId =
   | "solar_meteor"
@@ -40,11 +50,13 @@ export interface UnitDefinition {
   names: [string, string, string]; // Tech 1, Tech 2, Tech 3
   cultureTag: string;
   role: string;
+  tags: string[]; // GROUND, AIR, ANTI-AIR, TANK, AOE, POISON, etc.
   lane: Lane;
   manaCost: number;
   cooldown: number; // seconds
   baseHp: number;
   baseAtk: number;
+  baseCrit: number; // 0..1
   attackRate: number; // attacks per second
   range: number; // world px
   speed: number; // world px/s
@@ -54,7 +66,14 @@ export interface UnitDefinition {
   healPulse?: number;
   auraBuff?: boolean;
   suicideBomber?: boolean;
-  projectileType?: "arrow" | "bullet" | "lightning" | "orb";
+  frontalDr?: number; // extra damage reduction for phalanx walls
+  poisonDps?: number; // stacking poison DoT
+  lifesteal?: number; // fraction of damage healed
+  frenzyLowHp?: boolean; // attacks faster as HP drops
+  fireWhileMoving?: boolean; // shoots twin fire arrows while advancing
+  chainTargets?: number; // chain lightning targets + stun
+  solarBreath?: boolean; // sweeping solar breath AoE + burn
+  projectileType?: "arrow" | "bullet" | "lightning" | "orb" | "poison_dart" | "fire_arrow" | "solar_breath";
   unlockCost: number; // 0 if unlocked initially
   spriteKey: string;
   accentColor: string;
@@ -71,8 +90,10 @@ export interface HeroStatsAllocation {
 
 export interface HeroProgress {
   unlocked: boolean;
-  level: number;
+  level: number; // 1..20
+  xp: number;
   unspentPoints: number;
+  skillLevel: number; // 1..5
   stats: HeroStatsAllocation;
 }
 
@@ -82,6 +103,8 @@ export interface HeroDefinition {
   title: string;
   cultureTag: string;
   description: string;
+  passiveName: string;
+  passiveDesc: string;
   skillName: string;
   skillDesc: string;
   skillCooldown: number;
@@ -109,24 +132,27 @@ export interface SkillDefinition {
 
 export interface UnitProgress {
   unlocked: boolean;
-  level: number; // 1..15
-  tech: 1 | 2 | 3; // Evolves at Lv 5 and Lv 10
+  level: number; // 1..20
+  tech: 1 | 2 | 3; // Evolves at Lv 5 and Lv 10 (+25% spike each)
 }
 
 export interface CastleProgress {
   hpLevel: number; // 1..15
+  armorLevel: number; // 1..10 (Castle Damage Reduction)
   bowDamageLevel: number; // 1..20 (drives Evolving Bow Power Tiers)
-  bowRangeLevel: number; // 1..15
-  bowRateLevel: number; // 1..15
-  maxEnergyLevel: number; // 1..15
-  energyRegenLevel: number; // 1..15
+  bowRangeLevel: number; // 1..10
+  bowRateLevel: number; // 1..10
+  maxEnergyLevel: number; // 1..10
+  energyRegenLevel: number; // 1..10
 }
 
 export interface MiscUpgradesProgress {
   unitCooldownLevel: number; // 1..10
   goldBonusLevel: number; // 1..10
-  baseMaxManaLevel: number; // 1..10
-  baseManaRegenLevel: number; // 1..10
+  baseMaxManaLevel: number; // 1..15
+  baseManaRegenLevel: number; // 1..15
+  manaBoosterEffLevel: number; // 1..10 (cheaper & stronger Mana Booster Lv 1-6)
+  stoneDropLevel: number; // 1..5 (Enhancement Stone drop chance)
 }
 
 export interface PlayerProgress {
@@ -138,7 +164,7 @@ export interface PlayerProgress {
   castle: CastleProgress;
   misc: MiscUpgradesProgress;
   units: Record<UnitId, UnitProgress>;
-  equippedUnits: UnitId[]; // up to 6
+  equippedUnits: UnitId[]; // up to 6 active battle deck slots
   heroes: Record<HeroId, HeroProgress>;
   equippedHero: HeroId;
   equippedSkills: SkillId[]; // up to 3
@@ -153,6 +179,9 @@ export interface ComputedUnitStats {
   tech: 1 | 2 | 3;
   maxHp: number;
   atk: number;
+  critChance: number;
+  kbResist: number;
+  speed: number;
   manaCost: number;
   cooldown: number;
 }
@@ -160,16 +189,19 @@ export interface ComputedUnitStats {
 export interface ComputedHeroStats {
   id: HeroId;
   level: number;
+  skillLevel: number;
   maxHp: number;
   atk: number;
-  defReduction: number; // 0..0.55
+  defReduction: number; // 0..0.58
   speed: number;
   skillPower: number; // multiplier
+  skillCooldown: number;
 }
 
 export interface PlayerLoadout {
   name: string;
   castleHpLv: number;
+  castleArmorLv: number;
   bowDamageLv: number;
   bowRangeLv: number;
   bowRateLv: number;
@@ -181,6 +213,7 @@ export interface PlayerLoadout {
   hero: {
     id: HeroId;
     level: number;
+    skillLevel: number;
     stats: HeroStatsAllocation;
   };
   skills: SkillId[];
@@ -215,6 +248,7 @@ export interface BattleEntity {
   hp: number;
   maxHp: number;
   atk: number;
+  critChance: number;
   defReduction: number;
   range: number;
   speed: number;
@@ -231,9 +265,15 @@ export interface BattleEntity {
   burnTimer: number;
   burnDps: number;
   burnTickAcc: number;
+  poisonStacks: number;
+  poisonTimer: number;
+  poisonDpsPerStack: number;
+  poisonTickAcc: number;
   slowTimer: number;
   stunTimer: number;
+  invulnTimer: number; // Golden Aegis invulnerability
   heroSkillCd: number;
+  heroSkillLevel: number;
   spriteKey: string;
   renderHeight: number;
   accentColor: string;
@@ -245,7 +285,18 @@ export interface BattleEntity {
 export interface BattleProjectile {
   uid: number;
   side: Side;
-  kind: "bow_arrow" | "arrow" | "bullet" | "lightning" | "orb" | "meteor" | "fire_arrow" | "frost_arrow" | "solar_missile";
+  kind:
+    | "bow_arrow"
+    | "arrow"
+    | "bullet"
+    | "lightning"
+    | "orb"
+    | "meteor"
+    | "fire_arrow"
+    | "frost_arrow"
+    | "solar_missile"
+    | "poison_dart"
+    | "solar_breath";
   x: number;
   y: number;
   vx: number;
@@ -260,6 +311,7 @@ export interface BattleProjectile {
   hitIds: number[];
   fromCastleBow?: boolean;
   burnDps?: number;
+  poisonDps?: number;
   slowDuration?: number;
   knockbackForce?: number;
   stunDuration?: number;
@@ -274,7 +326,7 @@ export interface BattleParticle {
   color: string;
   life: number;
   maxLife: number;
-  kind: "spark" | "ring" | "lightning_beam" | "smoke" | "heal" | "ember" | "frost";
+  kind: "spark" | "ring" | "lightning_beam" | "smoke" | "heal" | "ember" | "frost" | "poison";
   tx?: number;
   ty?: number;
 }
@@ -300,6 +352,7 @@ export interface SideBattleState {
   name: string;
   castleHp: number;
   castleMaxHp: number;
+  castleArmorDr: number; // 0..0.45 damage reduction
   castleTier: 1 | 2 | 3;
   castleShieldTimer: number;
   bowDamage: number;
@@ -311,15 +364,17 @@ export interface SideBattleState {
   bowEnergy: number;
   bowMaxEnergy: number;
   bowEnergyRegen: number;
-  energyRegenPauseTimer: number; // Does not regenerate while actively firing
+  energyRegenPauseTimer: number;
   bowAimAngle: number;
   autoBowEnabled: boolean;
-  autoBowCooling: boolean; // Hysteresis: pauses <15% until >=45%
-  manualOverrideTimer: number; // Manual aim overrides Auto-Bow for 1.5s
+  autoBowCooling: boolean;
+  manualOverrideTimer: number;
   mana: number;
-  manaLevel: number; // 1..6
+  manaLevel: number; // 1..6 strictly monotonic during active match
   maxMana: number;
   manaRegen: number;
+  manaBoosterCostMult: number;
+  manaBoosterBonusMult: number;
   unitCooldownMult: number;
   goldBonusMult: number;
   unitCooldowns: Record<string, number>;
@@ -358,25 +413,25 @@ export interface MatchSummaryStats {
 
 // Compact snapshot sent over WebRTC at ~25Hz from Host to Guest
 export interface CompactEntitySnap {
-  u: number; // uid
-  s: 0 | 1; // 0=left, 1=right
-  k: 0 | 1; // 0=unit, 1=hero
+  u: number;
+  s: 0 | 1;
+  k: 0 | 1;
   id: string;
   lv: number;
   t: 1 | 2 | 3;
-  ln: 0 | 1; // 0=ground, 1=air
+  ln: 0 | 1;
   x: number;
   y: number;
   hp: number;
   mhp: number;
-  aa: number; // attackAnim
-  hf: number; // hitFlash
-  hs: number; // heroSkillCd
-  sk: string; // spriteKey
+  aa: number;
+  hf: number;
+  hs: number;
+  sk: string;
   rh: number;
   ac: string;
-  hb: number; // hasteBuffTimer > 0 ? 1 : 0
-  st: number; // status bitmask: 1=burn, 2=slow, 4=stun
+  hb: number;
+  st: number; // bitmask: 1=burn, 2=slow, 4=stun, 8=poison, 16=invuln
 }
 
 export interface CompactProjectileSnap {
@@ -405,6 +460,7 @@ export interface CompactSideSnap {
   ml: number;
   mm: number;
   mr: number;
+  mbc: number; // mana booster cost multiplier
   uc: Record<string, number>;
   sc: Record<string, number>;
   hr: number;

@@ -29,14 +29,21 @@ TARGET_HEIGHTS = {
     "castle_t2": 295,
     "castle_t3": 310,
     "unit_golem": 156,
+    "unit_war_rhino": 150,
+    "unit_sun_dragon": 168,
+    "unit_flame_chariot": 136,
     "unit_aircraft": 132,
     "unit_angel": 124,
+    "unit_eagle_dancer": 122,
     "unit_shield_guard": 122,
+    "unit_impi_wall": 118,
     "hero_classic": 134,
     "hero_aztec": 138,
     "hero_zulu": 138,
     "hero_gunner": 134,
     "hero_sage": 138,
+    "hero_mansa_guard": 142,
+    "hero_tlaloc": 142,
 }
 DEFAULT_UNIT_HEIGHT = 114
 

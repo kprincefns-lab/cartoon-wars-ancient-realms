@@ -141,6 +141,31 @@ export function renderBattleCanvas(
       ctx.lineTo(8, 5.5);
       ctx.closePath();
       ctx.fill();
+    } else if (p.kind === "solar_breath") {
+      const radGrad = ctx.createRadialGradient(p.x, p.y, 4, p.x, p.y, 26);
+      radGrad.addColorStop(0, "#fff8d6");
+      radGrad.addColorStop(0.5, "#fb923c");
+      radGrad.addColorStop(1, "rgba(255,92,40,0)");
+      ctx.fillStyle = radGrad;
+      ctx.beginPath();
+      ctx.arc(p.x, p.y, 26, 0, Math.PI * 2);
+      ctx.fill();
+    } else if (p.kind === "poison_dart") {
+      const ang = Math.atan2(p.vy, p.vx);
+      ctx.translate(p.x, p.y);
+      ctx.rotate(ang);
+      ctx.strokeStyle = "#111111";
+      ctx.lineWidth = 4;
+      ctx.beginPath();
+      ctx.moveTo(-10, 0);
+      ctx.lineTo(10, 0);
+      ctx.stroke();
+      ctx.strokeStyle = "#22e58b";
+      ctx.lineWidth = 2.4;
+      ctx.beginPath();
+      ctx.moveTo(-9, 0);
+      ctx.lineTo(9, 0);
+      ctx.stroke();
     } else if (
       p.kind === "bow_arrow" ||
       p.kind === "arrow" ||
@@ -207,7 +232,7 @@ export function renderBattleCanvas(
       ctx.strokeStyle = pt.color;
       ctx.lineWidth = 2.5 * t;
       drawJaggedBolt(ctx, pt.x, pt.y, pt.tx, pt.ty);
-    } else if (pt.kind === "ember" || pt.kind === "frost") {
+    } else if (pt.kind === "ember" || pt.kind === "frost" || pt.kind === "poison") {
       ctx.fillStyle = pt.color;
       ctx.beginPath();
       ctx.arc(pt.x, pt.y, pt.size * t + 1, 0, Math.PI * 2);
@@ -475,6 +500,27 @@ function drawEntity(ctx: CanvasRenderingContext2D, e: BattleEntity, playerSide: 
   }
   ctx.restore();
 
+  // Hero Passive Aura rings (Mansa Gold-Guard & Tlaloc Mist) + Golden Aegis Invuln Dome
+  if (e.invulnTimer > 0) {
+    ctx.save();
+    ctx.fillStyle = "rgba(250, 204, 21, 0.24)";
+    ctx.strokeStyle = "#facc15";
+    ctx.lineWidth = 3.5;
+    ctx.beginPath();
+    ctx.arc(e.x, e.y - e.renderHeight * 0.48, e.renderHeight * 0.62, 0, Math.PI * 2);
+    ctx.fill();
+    ctx.stroke();
+    ctx.restore();
+  } else if (e.kind === "hero" && e.heroId === "tlaloc_rain") {
+    ctx.save();
+    ctx.strokeStyle = "rgba(45, 212, 191, 0.32)";
+    ctx.lineWidth = 2;
+    ctx.beginPath();
+    ctx.ellipse(e.x, e.y + 1, 88, 16, 0, 0, Math.PI * 2);
+    ctx.stroke();
+    ctx.restore();
+  }
+
   // Sprite
   ctx.save();
   ctx.translate(e.x, e.y - bob);
@@ -483,6 +529,8 @@ function drawEntity(ctx: CanvasRenderingContext2D, e: BattleEntity, playerSide: 
 
   if (e.hitFlash > 0) {
     ctx.filter = "brightness(2.6) contrast(1.2)";
+  } else if (e.poisonStacks > 0) {
+    ctx.filter = "hue-rotate(80deg) saturate(1.55) brightness(1.08)";
   } else if (e.slowTimer > 0) {
     ctx.filter = "hue-rotate(155deg) saturate(1.4) brightness(1.15)";
   } else if (e.burnTimer > 0) {
