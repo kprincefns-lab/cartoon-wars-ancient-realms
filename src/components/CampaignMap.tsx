@@ -12,6 +12,7 @@ import {
   Swords,
   X,
 } from "lucide-react";
+import { AudioControls } from "@/components/AudioControls";
 import { FullscreenButton } from "@/components/FullscreenControls";
 import {
   CAMPAIGN_ACTS,
@@ -114,7 +115,8 @@ export function CampaignMap({
 
   const handleClaimActChest = () => {
     if (!canClaimActChest) return;
-    sfx.playWarDrum();
+    sfx.playUpgradeBuy();
+    sfx.playGoldCoin();
     onUpdateProgress({
       ...progress,
       gold: progress.gold + actInfo.chestGold,
@@ -195,6 +197,7 @@ export function CampaignMap({
             <span className="text-[#3fe0a8]">💎{progress.stones}</span>
           </div>
 
+          <AudioControls progress={progress} onUpdateProgress={onUpdateProgress} compact />
           <FullscreenButton compact />
         </div>
       </header>

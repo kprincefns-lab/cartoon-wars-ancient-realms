@@ -1172,6 +1172,9 @@ export function createInitialProgress(): PlayerProgress {
     equippedSkills: ["solar_meteor", "thunderstorm", "mana_surge"],
     preferredArena: "aztec",
     muted: false,
+    musicMuted: false,
+    sfxVolume: 0.8,
+    musicVolume: 0.45,
     autoBowEnabled: true,
   };
 }

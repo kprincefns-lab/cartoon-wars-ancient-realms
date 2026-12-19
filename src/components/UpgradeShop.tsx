@@ -91,7 +91,7 @@ export function UpgradeShop({ progress, onUpdateProgress, onBack }: UpgradeShopP
 
   const unlockUnit = () => {
     if (progress.gold < uDef.unlockCost) return;
-    sfx.playManaChime();
+    sfx.playUpgradeBuy();
     const nextUnits = { ...progress.units, [selectedUnit]: { ...uProg, unlocked: true } };
     const nextDeck =
       progress.equippedUnits.length < 6
@@ -107,7 +107,7 @@ export function UpgradeShop({ progress, onUpdateProgress, onBack }: UpgradeShopP
 
   const upgradeUnit = () => {
     if (!uProg.unlocked || uProg.level >= 20 || progress.gold < uGoldCost) return;
-    sfx.playManaChime();
+    sfx.playUpgradeBuy();
     onUpdateProgress({
       ...progress,
       gold: progress.gold - uGoldCost,
@@ -168,7 +168,7 @@ export function UpgradeShop({ progress, onUpdateProgress, onBack }: UpgradeShopP
     if (curLv >= maxLv) return;
     const cost = getCastleUpgradeCost(curLv);
     if (progress.gold < cost) return;
-    sfx.playManaChime();
+    sfx.playUpgradeBuy();
     onUpdateProgress({
       ...progress,
       gold: progress.gold - cost,
@@ -184,7 +184,7 @@ export function UpgradeShop({ progress, onUpdateProgress, onBack }: UpgradeShopP
     if (curLv >= maxLv) return;
     const cost = getMiscUpgradeCost(curLv);
     if (progress.gold < cost) return;
-    sfx.playManaChime();
+    sfx.playUpgradeBuy();
     onUpdateProgress({
       ...progress,
       gold: progress.gold - cost,

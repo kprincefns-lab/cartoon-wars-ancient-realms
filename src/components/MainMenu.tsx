@@ -6,8 +6,6 @@ import {
   QrCode,
   Shield,
   Crown,
-  Volume2,
-  VolumeX,
   Download,
   Upload,
   Flame,
@@ -19,6 +17,7 @@ import {
 import { ARENAS, HEROES } from "@/game/data";
 import { exportSaveCode, importSaveCode } from "@/game/storage";
 import { ArenaId, PlayerProgress } from "@/game/types";
+import { AudioControls } from "@/components/AudioControls";
 import { FullscreenButton, IOSFullscreenTip } from "@/components/FullscreenControls";
 
 interface MainMenuProps {
@@ -47,10 +46,6 @@ export function MainMenu({
 
   const arena = ARENAS[progress.preferredArena];
   const hero = HEROES[progress.equippedHero];
-
-  const handleToggleMute = () => {
-    onUpdateProgress({ ...progress, muted: !progress.muted });
-  };
 
   const handleCycleArena = (id: ArenaId) => {
     onUpdateProgress({ ...progress, preferredArena: id });
@@ -137,19 +132,13 @@ export function MainMenu({
               setSaveMsg(null);
               setShowSaveModal(true);
             }}
-            title="Export / Import Save"
+            title="Settings, Audio Sliders & Save Code"
             className="ink-btn flex h-8 w-8 items-center justify-center rounded-lg bg-[#27211c] text-[#f4ead5] hover:bg-[#362e27]"
           >
             <Download className="h-4 w-4" />
           </button>
 
-          <button
-            onClick={handleToggleMute}
-            title={progress.muted ? "Unmute SFX" : "Mute SFX"}
-            className="ink-btn flex h-8 w-8 items-center justify-center rounded-lg bg-[#27211c] text-[#f4ead5] hover:bg-[#362e27]"
-          >
-            {progress.muted ? <VolumeX className="h-4 w-4 text-red-400" /> : <Volume2 className="h-4 w-4 text-[#f5b935]" />}
-          </button>
+          <AudioControls progress={progress} onUpdateProgress={onUpdateProgress} />
 
           <FullscreenButton />
         </div>
@@ -305,6 +294,50 @@ export function MainMenu({
                 onChange={(e) => onUpdateProgress({ ...progress, playerName: e.target.value })}
                 className="mt-1 w-full rounded-lg border-2 border-[#111] bg-[#2a221c] px-3 py-1.5 text-sm font-bold text-white outline-none focus:border-[#f5b935]"
               />
+            </div>
+
+            {/* Separate Music & SFX Volume Sliders */}
+            <div className="grid grid-cols-2 gap-3 rounded-xl border border-white/10 bg-[#120e0b] p-2.5 text-[11px]">
+              <div>
+                <div className="flex justify-between font-bold text-[#f5b935]">
+                  <span>SFX Volume</span>
+                  <span>{Math.round((progress.sfxVolume ?? 0.8) * 100)}%</span>
+                </div>
+                <input
+                  type="range"
+                  min={0}
+                  max={100}
+                  value={Math.round((progress.sfxVolume ?? 0.8) * 100)}
+                  onChange={(e) =>
+                    onUpdateProgress({
+                      ...progress,
+                      sfxVolume: Number(e.target.value) / 100,
+                      muted: Number(e.target.value) === 0,
+                    })
+                  }
+                  className="mt-1 w-full accent-[#f5b935]"
+                />
+              </div>
+              <div>
+                <div className="flex justify-between font-bold text-[#3fe0a8]">
+                  <span>Music Volume</span>
+                  <span>{Math.round((progress.musicVolume ?? 0.45) * 100)}%</span>
+                </div>
+                <input
+                  type="range"
+                  min={0}
+                  max={100}
+                  value={Math.round((progress.musicVolume ?? 0.45) * 100)}
+                  onChange={(e) =>
+                    onUpdateProgress({
+                      ...progress,
+                      musicVolume: Number(e.target.value) / 100,
+                      musicMuted: Number(e.target.value) === 0,
+                    })
+                  }
+                  className="mt-1 w-full accent-[#3fe0a8]"
+                />
+              </div>
             </div>
 
             <div className="flex items-center gap-2">

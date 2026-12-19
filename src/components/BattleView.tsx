@@ -11,6 +11,7 @@ import {
   Sparkles,
   Volume2,
   VolumeX,
+  Music,
   ZoomIn,
   ZoomOut,
   ChevronLeft,
@@ -70,8 +71,10 @@ interface BattleViewProps {
   aiIntervalSec?: number;
   peerManager?: WebRTCPeerManager;
   muted: boolean;
+  musicMuted: boolean;
   autoBowInitial: boolean;
   onToggleMute: () => void;
+  onToggleMusicMute: () => void;
   onToggleAutoBowPersist: (enabled: boolean) => void;
   onBattleFinished: (result: {
     won: boolean;
@@ -154,8 +157,10 @@ export function BattleView({
   aiIntervalSec,
   peerManager,
   muted,
+  musicMuted,
   autoBowInitial,
   onToggleMute,
+  onToggleMusicMute,
   onToggleAutoBowPersist,
   onBattleFinished,
   onNextStage,
@@ -308,6 +313,7 @@ export function BattleView({
     if (cfg.isGuest && cfg.peerManager?.isConnected()) {
       cfg.peerManager.sendToHost({ type: "SET_AUTO_BOW", enabled: cfg.autoBowInitial });
     }
+    sfx.playMusic("battle");
   }, []);
 
   useEffect(() => {
@@ -414,7 +420,7 @@ export function BattleView({
           eng.applySnapshot(msg.snap);
         } else if (msg.type === "EMOTE") {
           eng.getSide(msg.side).activeEmote = { emote: msg.emote, timer: 3.2 };
-          sfx.playSpawnPop();
+          sfx.playEmotePop();
         } else if (msg.type === "MATCH_OVER") {
           eng.winner = msg.winner;
           if (!rewardClaimedRef.current) {
@@ -698,7 +704,7 @@ export function BattleView({
     if (isGuest) {
       peerManager?.sendToHost({ type: "SEND_EMOTE", emote });
       if (engineRef.current) engineRef.current.right.activeEmote = { emote, timer: 3.2 };
-      sfx.playSpawnPop();
+      sfx.playEmotePop();
     } else {
       engineRef.current?.triggerEmote(localSide, emote);
       if (isHost && peerManager?.isConnected()) {
@@ -955,11 +961,23 @@ export function BattleView({
                 </button>
               )}
               <button
+                data-testid="btn-toggle-sfx"
                 onClick={onToggleMute}
                 title={muted ? "Unmute SFX" : "Mute SFX"}
                 className="ink-btn flex h-6 w-6 items-center justify-center rounded bg-[#231d18]/92 text-white"
               >
                 {muted ? <VolumeX className="h-3 w-3 text-red-400" /> : <Volume2 className="h-3 w-3 text-[#f5b935]" />}
+              </button>
+              <button
+                data-testid="btn-toggle-music"
+                onClick={onToggleMusicMute}
+                title={musicMuted ? "Unmute Music" : "Mute Music"}
+                className="ink-btn relative flex h-6 w-6 items-center justify-center rounded bg-[#231d18]/92 text-white"
+              >
+                <Music className={`h-3 w-3 ${musicMuted ? "text-red-400 opacity-55" : "text-[#3fe0a8]"}`} />
+                {musicMuted && (
+                  <span className="pointer-events-none absolute h-[1.5px] w-3.5 -rotate-45 bg-red-400" />
+                )}
               </button>
               <FullscreenButton compact />
               <button

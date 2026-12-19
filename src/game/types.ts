@@ -172,7 +172,10 @@ export interface PlayerProgress {
   equippedHero: HeroId;
   equippedSkills: SkillId[]; // up to 3
   preferredArena: ArenaId;
-  muted: boolean;
+  muted: boolean; // SFX muted
+  musicMuted: boolean;
+  sfxVolume: number; // 0..1 (default 0.8)
+  musicVolume: number; // 0..1 (default 0.45)
   autoBowEnabled: boolean;
 }
 

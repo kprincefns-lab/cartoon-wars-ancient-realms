@@ -213,6 +213,8 @@ export class CampaignAIDirector {
 
     engine.right.unitsSpawned += 1;
     engine.addShake(9);
+    sfx.playBossHorn();
+    sfx.playMusic("intense");
   }
 
   private forceSpawnEnemyUnit(engine: BattleEngine, unitId: UnitId, spawnX: number) {

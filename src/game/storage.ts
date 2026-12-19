@@ -123,6 +123,15 @@ function mergeWithDefaults(partial: Partial<PlayerProgress>): PlayerProgress {
     stageStars,
     claimedFirstClears,
     claimedActChests,
+    musicMuted: typeof partial.musicMuted === "boolean" ? partial.musicMuted : base.musicMuted,
+    sfxVolume:
+      typeof partial.sfxVolume === "number" && Number.isFinite(partial.sfxVolume)
+        ? Math.max(0, Math.min(1, partial.sfxVolume))
+        : base.sfxVolume,
+    musicVolume:
+      typeof partial.musicVolume === "number" && Number.isFinite(partial.musicVolume)
+        ? Math.max(0, Math.min(1, partial.musicVolume))
+        : base.musicVolume,
     autoBowEnabled: typeof partial.autoBowEnabled === "boolean" ? partial.autoBowEnabled : base.autoBowEnabled,
     castle: {
       hpLevel: Math.max(1, Math.min(15, Number(partial.castle?.hpLevel) || 1)),

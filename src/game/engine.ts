@@ -217,7 +217,7 @@ export class BattleEngine {
       y: GROUND_Y - 220,
       v: `${side}:${emote}`,
     });
-    sfx.playSpawnPop();
+    sfx.playEmotePop();
   }
 
   forceSuddenDeath() {
@@ -258,7 +258,8 @@ export class BattleEngine {
     this.addShake(9);
     this.pushText(WORLD_WIDTH * 0.5, 130, "SOLAR OVERDRIVE! 2x MANA!", "#ff5c28", 1.5);
     this.recordNetEvent({ t: "sudden_death", x: WORLD_WIDTH * 0.5, y: 130, c: "#ff5c28", v: "SOLAR OVERDRIVE!" });
-    sfx.playWarDrum();
+    sfx.playSuddenDeath();
+    sfx.playMusic("intense");
     triggerHaptic([25, 40, 25]);
   }
 
@@ -429,8 +430,7 @@ export class BattleEngine {
     }
 
     this.recordNetEvent({ t: "bow", x: turretX, y: turretY });
-    if (tierInfo.id === "missile") sfx.playExplosion();
-    else sfx.playBowTwang();
+    sfx.playBowTier(tierInfo.id);
     return true;
   }
 
@@ -1042,6 +1042,8 @@ export class BattleEngine {
 
           this.spawnDeathParticles(e.x, e.y - e.renderHeight * 0.45, e.accentColor);
           this.recordNetEvent({ t: "death", x: e.x, y: e.y - 25, c: e.accentColor });
+          sfx.playUnitDeath();
+          if (killerSide.side === "left") sfx.playGoldCoin();
         }
       }
       this.entities = this.entities.filter((e) => !deadUids.has(e.uid));
@@ -1140,7 +1142,7 @@ export class BattleEngine {
         knockbackForce: 145,
       });
       this.addShake(3.5);
-      sfx.playExplosion();
+      sfx.playDragonBreath();
       return;
     }
 
@@ -1216,6 +1218,7 @@ export class BattleEngine {
           knockbackForce: isCrit ? 120 : 65,
         });
         if (projKind === "bullet") sfx.playGunshot();
+        else if (projKind === "poison_dart") sfx.playPoisonDart();
         else sfx.playBowTwang();
       }
       return;
@@ -1229,7 +1232,7 @@ export class BattleEngine {
       });
       this.spawnRing(target.x, target.y - 12, attacker.accentColor, def.aoeRadius);
       this.addShake(4.5);
-      sfx.playExplosion();
+      sfx.playHeavySlam();
     } else {
       const dealt = this.applyEntityDamage(target, finalAtk, attacker.side, dir * (isCrit ? 155 : 88), {
         isCrit,
@@ -1241,7 +1244,13 @@ export class BattleEngine {
         attacker.hp = Math.min(attacker.maxHp, attacker.hp + heal);
         this.pushText(attacker.x, attacker.y - attacker.renderHeight - 4, `+${heal}`, "#4ade80", 0.78);
       }
-      sfx.playSwordClash();
+      if (attacker.unitId === "spearman" || attacker.unitId === "impi_wall" || attacker.heroId === "zulu_lion") {
+        sfx.playSpearThrust();
+      } else if (attacker.unitId === "shield_guard" || attacker.isBoss) {
+        sfx.playHeavySlam();
+      } else {
+        sfx.playSwordClash();
+      }
     }
   }
 
@@ -1264,7 +1273,7 @@ export class BattleEngine {
     this.addShake(3.5);
     this.recordNetEvent({ t: "shake", x: hitX, y: GROUND_Y - 75 });
     triggerHaptic(12);
-    sfx.playSwordClash();
+    sfx.playCastleHit();
 
     if (def?.suicideBomber) {
       this.spawnRing(hitX, GROUND_Y - 60, "#ff5722", 110);
@@ -1543,6 +1552,7 @@ export class BattleEngine {
           p.hitIds.push(e.uid);
           if (p.fromCastleBow) {
             this.getSide(p.side).arrowsLanded += 1;
+            if (p.kind !== "solar_missile") sfx.playArrowHit();
           }
           const kbDir = Math.sign(p.vx) || (p.side === "left" ? 1 : -1);
           const kb = kbDir * (p.knockbackForce ?? 75);
@@ -1587,6 +1597,7 @@ export class BattleEngine {
         this.pushText(p.x, p.y - 12, `-${dmg}`, "#ffd166", 0.95);
         this.spawnHitSparks(p.x, p.y, p.color, 5);
         this.addShake(3);
+        sfx.playCastleHit();
         continue;
       }
 
@@ -1949,12 +1960,15 @@ export class BattleEngine {
         sfx.playBowTwang();
       } else if (ev.t === "death") {
         this.spawnDeathParticles(ev.x, ev.y, ev.c || "#ffffff");
+        sfx.playUnitDeath();
       } else if (ev.t === "shake") {
         this.addShake(3.5);
+        sfx.playCastleHit();
       } else if (ev.t === "sudden_death") {
         this.addShake(9);
         this.pushText(ev.x, ev.y, "SOLAR OVERDRIVE! 2x MANA!", "#ff5c28", 1.45);
-        sfx.playWarDrum();
+        sfx.playSuddenDeath();
+        sfx.playMusic("intense");
       }
     }
   }

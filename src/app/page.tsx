@@ -63,7 +63,13 @@ export default function HomePage() {
   useEffect(() => {
     const loaded = loadProgress();
     setProgress(loaded);
-    sfx.setMuted(loaded.muted);
+    sfx.init();
+    sfx.applySettings({
+      sfxMuted: loaded.muted,
+      musicMuted: loaded.musicMuted,
+      sfxVolume: loaded.sfxVolume,
+      musicVolume: loaded.musicVolume,
+    });
     assets.preloadAll();
     setHydrated(true);
 
@@ -80,9 +86,22 @@ export default function HomePage() {
     };
   }, []);
 
+  // Dynamic Music State Machine: smooth 600ms crossfade between Lobby/Map/Shop and Battle tracks
+  useEffect(() => {
+    if (!hydrated) return;
+    if (screen === "menu" || screen === "campaign_map" || screen === "upgrades" || screen === "lobby2p") {
+      sfx.playMusic("lobby");
+    }
+  }, [screen, hydrated]);
+
   const updateProgress = useCallback((next: PlayerProgress) => {
     setProgress(next);
-    sfx.setMuted(next.muted);
+    sfx.applySettings({
+      sfxMuted: next.muted,
+      musicMuted: next.musicMuted,
+      sfxVolume: next.sfxVolume,
+      musicVolume: next.musicVolume,
+    });
     saveProgress(next);
   }, []);
 
@@ -306,8 +325,10 @@ export default function HomePage() {
           aiIntervalSec={battleCfg.aiIntervalSec}
           peerManager={peerRef.current ?? undefined}
           muted={progress.muted}
+          musicMuted={progress.musicMuted}
           autoBowInitial={progress.autoBowEnabled}
           onToggleMute={() => updateProgress({ ...progress, muted: !progress.muted })}
+          onToggleMusicMute={() => updateProgress({ ...progress, musicMuted: !progress.musicMuted })}
           onToggleAutoBowPersist={(enabled) => updateProgress({ ...progress, autoBowEnabled: enabled })}
           onBattleFinished={handleBattleFinished}
           onNextStage={(nextNum) => handleStartCampaignStage(getCampaignStage(nextNum))}
