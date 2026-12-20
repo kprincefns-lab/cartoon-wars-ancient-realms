@@ -186,6 +186,19 @@ export class BattleEngine {
     return side === "left" ? this.right : this.left;
   }
 
+  /**
+   * Hard spawn-gate X boundary: no Hero or unit can ever walk, dash, or leap
+   * behind either castle's spawn point (so newly spawned defenders ALWAYS spawn
+   * behind/at their own gate facing incoming attackers, never past them!).
+   */
+  clampEntityX(side: Side, x: number): number {
+    const leftSpawnX = LEFT_CASTLE_X + CASTLE_FRONT_OFFSET + 6;
+    const rightSpawnX = RIGHT_CASTLE_X - CASTLE_FRONT_OFFSET - 6;
+    const minX = side === "left" ? leftSpawnX : leftSpawnX + 24;
+    const maxX = side === "left" ? rightSpawnX - 24 : rightSpawnX;
+    return Math.max(minX, Math.min(maxX, x));
+  }
+
   getManaUpgradeCost(side: Side): number {
     const st = this.getSide(side);
     if (st.manaLevel >= MANA_LEVELS.length) return 0;
@@ -989,7 +1002,7 @@ export class BattleEngine {
       }
 
       if (e.stunTimer > 0) {
-        e.x = Math.max(LEFT_CASTLE_X + 55, Math.min(RIGHT_CASTLE_X - 55, e.x));
+        e.x = this.clampEntityX(e.side, e.x);
         continue;
       }
 
@@ -1076,8 +1089,8 @@ export class BattleEngine {
             e.y += my * e.speed * 0.55 * hasteMult * dt;
           }
         }
-        // Keep Hero cleanly inside battlefield X bounds and walkable ground depth band Y
-        e.x = Math.max(LEFT_CASTLE_X + 60, Math.min(RIGHT_CASTLE_X - 60, e.x));
+        // Keep Hero strictly inside spawn-gate X bounds (never past own or enemy base spawner!) and ground band Y
+        e.x = this.clampEntityX(e.side, e.x);
         e.y = Math.max(GROUND_Y - 28, Math.min(GROUND_Y + 24, e.y));
 
         // Right-Thumb Directional Aim & Continuous Attack/Shoot
@@ -1102,26 +1115,38 @@ export class BattleEngine {
       const target = this.findNearestTarget(e);
 
       if (target) {
+        e.facingDir = target.x === e.x ? dir : target.x > e.x ? 1 : -1;
         if (e.attackCd <= 0) {
           this.executeEntityAttack(e, target, hasteMult * frenzyMult);
         }
         // Nubian Flame-Chariot keeps charging forward while firing twin incendiary arrows, and slams on first close contact!
         if (def?.fireWhileMoving && Math.abs(target.x - e.x) > 72) {
-          e.x += dir * e.speed * 0.72 * hasteMult * dt;
+          e.x += e.facingDir * e.speed * 0.72 * hasteMult * dt;
         } else if (def?.fireWhileMoving && !e.chargedFirstHit && Math.abs(target.x - e.x) <= 78 && target.lane === "ground") {
           executePhysicalAttack(this.getCombatContext(), e, target, "trample_charge", Math.round(e.atk * 1.15), false, {
             aoeRadius: 72,
+            aimAngle: e.facingDir > 0 ? 0 : Math.PI,
           });
         }
-      } else if (distToCastle <= e.range + 12) {
-        if (e.attackCd <= 0) {
-          this.executeCastleAttack(e, hasteMult * frenzyMult);
-        }
       } else {
-        e.x += dir * e.speed * hasteMult * dt;
+        // Check if an enemy Hero or raider slipped behind us near our own base — turn back to intercept!
+        const backThreat = this.findBacklineThreat(e);
+        if (backThreat) {
+          const chaseDir: -1 | 1 = backThreat.x >= e.x ? 1 : -1;
+          e.facingDir = chaseDir;
+          e.x += chaseDir * e.speed * hasteMult * dt;
+        } else if (distToCastle <= e.range + 12) {
+          e.facingDir = dir;
+          if (e.attackCd <= 0) {
+            this.executeCastleAttack(e, hasteMult * frenzyMult);
+          }
+        } else {
+          e.facingDir = dir;
+          e.x += dir * e.speed * hasteMult * dt;
+        }
       }
 
-      e.x = Math.max(LEFT_CASTLE_X + 55, Math.min(RIGHT_CASTLE_X - 55, e.x));
+      e.x = this.clampEntityX(e.side, e.x);
     }
 
     if (deadUids.size > 0) {
@@ -1162,6 +1187,9 @@ export class BattleEngine {
 
   private findNearestTarget(attacker: BattleEntity): BattleEntity | null {
     const dir = attacker.side === "left" ? 1 : -1;
+    const ownCastleFront =
+      attacker.side === "left" ? LEFT_CASTLE_X + CASTLE_FRONT_OFFSET : RIGHT_CASTLE_X - CASTLE_FRONT_OFFSET;
+    const rearReach = Math.max(60, Math.min(attacker.range, 130));
     let best: BattleEntity | null = null;
     let bestScore = Infinity;
 
@@ -1169,8 +1197,16 @@ export class BattleEngine {
       if (other.side === attacker.side || other.hp <= 0) continue;
       if (other.lane === "air" && !attacker.targetAir) continue;
       const dx = (other.x - attacker.x) * dir;
-      if (dx < -28 || dx > attacker.range) continue;
-      let score = Math.abs(other.x - attacker.x);
+      const absDist = Math.abs(other.x - attacker.x);
+      const nearOwnBase = Math.abs(other.x - ownCastleFront) <= 320;
+      const inFrontRange = dx >= -28 && dx <= attacker.range;
+      // Allow defenders to turn and engage enemies/Heroes who slipped behind them (always within full range near own base!)
+      const inRearRange = dx < -28 && absDist <= (nearOwnBase || other.kind === "hero" ? Math.max(rearReach, attacker.range) : rearReach);
+      if (!inFrontRange && !inRearRange) continue;
+
+      let score = absDist;
+      // Prioritize base-raiding enemies behind us so Heroes can never bypass defenders unchecked
+      if (nearOwnBase && dx < 0) score *= 0.55;
       // Eagle Sky-Dancer dives preferentially at enemy archers and flying units!
       if (attacker.unitId === "eagle_dancer" && (other.lane === "air" || other.range > 140)) {
         score *= 0.65;
@@ -1183,11 +1219,40 @@ export class BattleEngine {
     return best;
   }
 
+  /**
+   * Detect any enemy (especially an enemy Hero) that slipped behind a defender near
+   * the defender's own castle or immediately behind them, so defenders turn around and stop them.
+   */
+  private findBacklineThreat(defender: BattleEntity): BattleEntity | null {
+    const dir = defender.side === "left" ? 1 : -1;
+    const ownCastleFront =
+      defender.side === "left" ? LEFT_CASTLE_X + CASTLE_FRONT_OFFSET : RIGHT_CASTLE_X - CASTLE_FRONT_OFFSET;
+    let best: BattleEntity | null = null;
+    let bestDist = Infinity;
+
+    for (const other of this.entities) {
+      if (other.side === defender.side || other.hp <= 0) continue;
+      if (other.lane === "air" && !defender.targetAir) continue;
+      const dx = (other.x - defender.x) * dir;
+      if (dx >= 0) continue; // Only check enemies behind this defender
+      const dist = Math.abs(other.x - defender.x);
+      const threateningOwnBase = Math.abs(other.x - ownCastleFront) <= 340 && Math.abs(defender.x - ownCastleFront) <= 520;
+      const nearbyHeroSlip = other.kind === "hero" && dist <= 220;
+      if ((threateningOwnBase || nearbyHeroSlip) && dist < bestDist) {
+        bestDist = dist;
+        best = other;
+      }
+    }
+    return best;
+  }
+
   private executeEntityAttack(attacker: BattleEntity, target: BattleEntity, hasteMult: number) {
     attacker.attackCd = 1 / Math.max(0.25, attacker.attackRate * hasteMult);
     attacker.attackAnim = 1.0;
 
-    const dir = attacker.side === "left" ? 1 : -1;
+    const defaultDir = attacker.side === "left" ? 1 : -1;
+    const dir: -1 | 1 = target.x === attacker.x ? defaultDir : target.x > attacker.x ? 1 : -1;
+    attacker.facingDir = dir;
     const def = attacker.unitId ? UNITS[attacker.unitId] : null;
     const dmgBoost = attacker.hasteBuffTimer > 0 ? 1.18 : 1.0;
     const isCrit = Math.random() < attacker.critChance;
@@ -1341,6 +1406,7 @@ export class BattleEngine {
       aoeRadius: def?.aoeRadius,
       lifesteal: def?.lifesteal,
       burnDps: attacker.heroId === "aztec_jaguar" ? 16 : 0,
+      aimAngle: dir > 0 ? 0 : Math.PI,
     });
   }
 
@@ -1528,7 +1594,7 @@ export class BattleEngine {
       this.applyAoEDamage(hero.side, hero.x, hero.y, 145, skillDmg, true, dir * 210, { isCrit: true, stun: 0.3 });
       sfx.playSwordClash();
     } else if (hero.heroId === "aztec_jaguar") {
-      hero.x = Math.max(LEFT_CASTLE_X + 70, Math.min(RIGHT_CASTLE_X - 70, hero.x + dir * 125));
+      hero.x = this.clampEntityX(hero.side, hero.x + dir * 125);
       this.applyAoEDamage(hero.side, hero.x, hero.y, 135, skillDmg, true, dir * 220, { burnDps: 24, isCrit: true });
       sfx.playExplosion();
     } else if (hero.heroId === "zulu_lion") {

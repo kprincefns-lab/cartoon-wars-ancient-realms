@@ -313,6 +313,7 @@ export interface BattleEntity {
   dashDirY?: number;
   chargedFirstHit?: boolean;
   diveOffsetY?: number;
+  facingDir?: -1 | 1;
 }
 
 export interface BattleProjectile {

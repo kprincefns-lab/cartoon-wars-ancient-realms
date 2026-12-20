@@ -521,7 +521,7 @@ function drawAimTrajectory(
 function drawEntity(ctx: CanvasRenderingContext2D, e: BattleEntity, playerSide: Side) {
   const img = assets.get(e.spriteKey);
   const isRight = e.side === "right";
-  let flip = isRight ? -1 : 1;
+  let flip = e.facingDir ?? (isRight ? -1 : 1);
   if (e.kind === "hero" && e.manualControl) {
     if (e.aimFiring && e.aimAngle !== undefined) {
       flip = Math.cos(e.aimAngle) >= 0 ? 1 : -1;

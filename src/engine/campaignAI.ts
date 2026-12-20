@@ -140,7 +140,7 @@ export class CampaignAIDirector {
     triggerHaptic([20, 35, 20]);
 
     units.forEach((uid, idx) => {
-      this.forceSpawnEnemyUnit(engine, uid, RIGHT_CASTLE_X - CASTLE_FRONT_OFFSET - 10 - idx * 24);
+      this.forceSpawnEnemyUnit(engine, uid, RIGHT_CASTLE_X - CASTLE_FRONT_OFFSET - 6 - idx * 8);
     });
 
     if (spawnBoss && this.stage.boss && !this.bossSpawned) {
@@ -232,7 +232,7 @@ export class CampaignAIDirector {
       level: this.stage.enemyUnitLevel,
       tech: this.stage.enemyTechTier,
       lane: def.lane,
-      x: Math.min(RIGHT_CASTLE_X - CASTLE_FRONT_OFFSET - 4, spawnX),
+      x: engine.clampEntityX("right", spawnX),
       y,
       vx: 0,
       hp: stats.maxHp,
